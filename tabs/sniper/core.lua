@@ -153,7 +153,18 @@ end
 local stats
 local function reset_stats()
     stats = {since = time(), rounds = 0, items = 0, reasons = {}, candidates = 0, opened = {}, misses = {}}
+    stats.time = new_split() -- every finished round's split, added up
+    last_split = nil
 end
+
+-- 0.9.2: where a round's time goes, for /aux debug sniper. The item list (its requests: one per
+-- page, resends included) and the possible deals opened (one request each, more for gear versions)
+-- are counted apart, so it shows which of the two makes a round slow.
+function M.new_split()
+    return {list_seconds = 0, list_requests = 0, opened = 0, open_seconds = 0, open_requests = 0}
+end
+round_split = new_split() -- the round under way
+last_split = nil -- the last finished round
 reset_stats()
 
 local function tally(t, reason)
@@ -202,6 +213,18 @@ function M.debug_report()
     local percent, min_profit = aux.account_data.sniper_percent, aux.account_data.sniper_profit
     add(format('Settings: at most %d%%, profit at least %s. Most days of history seen: %d (needs %d).',
         percent, money.to_string(min_profit, true), history_days, MIN_DAYS))
+    -- 0.9.2: where the rounds' time goes
+    local function split_line(label, split, rounds)
+        rounds = max(1, rounds)
+        local other = max(0, (split.seconds or 0) - split.list_seconds - split.open_seconds)
+        return format('%s %.1fs: item list %.1fs (%.1f requests), opened %.1f possible deals %.1fs (%.1f requests), other %.1fs',
+            label, (split.seconds or 0) / rounds, split.list_seconds / rounds, split.list_requests / rounds,
+            split.opened / rounds, split.open_seconds / rounds, split.open_requests / rounds, other / rounds)
+    end
+    if last_split then
+        add(split_line('Last round', last_split, 1))
+        add(split_line('Average round', stats.time, stats.rounds))
+    end
     add('Turned down on the item list:')
     for reason, n in pairs(stats.reasons) do
         add(format('  %s: %d', reason, n))
@@ -806,7 +829,7 @@ end
 
 function check_list(results, seen, validator, round_scope_id)
     local percent, min_profit = settings()
-    local candidates, candidate_keys = {}, {}
+    local candidates = {}
     aux.wipe(versions)
     for i, result in ipairs(results) do
         local price = result.minPrice or 0
@@ -854,9 +877,9 @@ function check_list(results, seen, validator, round_scope_id)
                     -- those deals were missed until their price changed (found with the slow test
                     -- auction house)
                     local market = remembered_market(key, price_key, price)
-                    if judge(price, usual, vendor, days, percent, min_profit, market) then
-                        tinsert(candidates, result)
-                        candidate_keys[#candidates] = price_key
+                    local reason, profit = judge(price, usual, vendor, days, percent, min_profit, market)
+                    if reason then
+                        tinsert(candidates, {result = result, price_key = price_key, profit = profit})
                         stats.candidates = stats.candidates + 1
                     else
                         local why, why_pct = why_not(price, usual, vendor, days, percent, min_profit, market)
@@ -879,19 +902,27 @@ function check_list(results, seen, validator, round_scope_id)
     end
     -- each one is a request (and one per other version of a gear name): shown as "checking 12
     -- possible deals (3 done)" while it runs
+    -- 0.9.2: the biggest profit per item first, so the best deal of a burst (after a Full scan or a
+    -- settings change) is on screen before the small ones are opened
+    sort(candidates, function(a, b) return a.profit > b.profit end)
     checking = {done = 0, total = #candidates}
     local round_reads = {}
-    for i, result in ipairs(candidates) do
+    local t_open, requests_before = GetTime(), scan.requests_sent()
+    for _, candidate in ipairs(candidates) do
         if scan.is_throttled() then
             break
         end
+        local result = candidate.result
         local key = scan.item_key_string(result.itemKey)
         -- selected while the round opened the ones before it
         if key ~= selected_live_key() then
-            check_item(result.itemKey, key, result.minPrice, other_versions(result, candidate_keys[i]), round_reads, validator, round_scope_id)
+            check_item(result.itemKey, key, result.minPrice, other_versions(result, candidate.price_key), round_reads, validator, round_scope_id)
+            round_split.opened = round_split.opened + 1
         end
         checking.done = checking.done + 1
     end
+    round_split.open_seconds = round_split.open_seconds + GetTime() - t_open
+    round_split.open_requests = round_split.open_requests + scan.requests_sent() - requests_before
     checking = nil
 end
 
@@ -939,6 +970,8 @@ function start_round()
     local got_list
     local round_count = 0
     local queries, round_scope_id = scope_queries()
+    round_split = new_split()
+    local t_query, requests_before
     scan.start{
         type = 'list',
         priority = scan.PRIORITY_WATCH,
@@ -946,7 +979,12 @@ function start_round()
         -- 0.8.2.2 (FB-055, Tyler): common quality and up; 0.9 build 4 (FB-055): narrowable by
         -- category, minimum quality, or Search Favorite.
         queries = queries,
+        on_start_query = function()
+            t_query, requests_before = GetTime(), scan.requests_sent()
+        end,
         on_item_list = function(results, query)
+            round_split.list_seconds = round_split.list_seconds + GetTime() - t_query
+            round_split.list_requests = round_split.list_requests + scan.requests_sent() - requests_before
             got_list = true
             round_count = round_count + #results
             last_count = round_count
@@ -965,6 +1003,11 @@ function start_round()
                 stats.rounds = stats.rounds + 1
                 history_days_known = true
                 last_seconds = GetTime() - t0
+                round_split.seconds = last_seconds
+                last_split = round_split
+                for field, value in pairs(round_split) do
+                    stats.time[field] = (stats.time[field] or 0) + value
+                end
             end
             if whole then
                 mark_gone(seen, round_scope_id)

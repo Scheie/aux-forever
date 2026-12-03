@@ -346,6 +346,11 @@ end
 -- within a second but cached() reports results, those are used.
 local requests_sent = 0
 
+-- 0.9.2: requests sent so far (resends included), so a caller can count what one step cost
+function M.requests_sent()
+    return requests_sent
+end
+
 function request(send, events, match, cached)
     for _ = 1, 3 do
         requests_sent = requests_sent + 1
@@ -522,7 +527,13 @@ function list_results(send)
     end
     local whole = true
     while not C_AuctionHouse.HasFullBrowseResults() do
-        answer = request(function() C_AuctionHouse.RequestMoreBrowseResults() end, events)
+        -- 0.9.2: a page whose event never came stalled the list for the whole TIMEOUT (20s); the
+        -- list having grown (or being whole) counts as the answer after the 1s fallback
+        local before = #C_AuctionHouse.GetBrowseResults()
+        local function cached()
+            return C_AuctionHouse.HasFullBrowseResults() or #C_AuctionHouse.GetBrowseResults() > before
+        end
+        answer = request(function() C_AuctionHouse.RequestMoreBrowseResults() end, events, nil, cached)
         if not answer or answer == 'AUCTION_HOUSE_BROWSE_FAILURE' then
             whole = false
             break
