@@ -505,6 +505,7 @@ function check_item(item_key, key, price, other_keys, round_reads, validator, ro
         end
     end
     cheapest.deal_read_at = GetTime()
+    cheapest.deal_list_price = price -- the item list's lowest price it was found at (Snooze all price)
     cheapest.deal_tiers = cheapest.commodity and tiers or nil
     put_deal(cheapest, key, item_key, reason, profit, pct, market, round_scope_id)
 end
@@ -835,10 +836,14 @@ local function list_name(item_key)
 end
 
 -- 0.9.1: whether a deal is snoozed (Snooze); an ended snooze is forgotten here
-local function snoozed(key)
+-- 0.9.2 (Snooze all price): an entry with a price holds only while the item list shows that exact
+-- lowest price (price: the list's price now; nil when asked without one, as the Ignored list does)
+local function snoozed(key, price)
     local entry = key and aux.account_data.sniper_snoozed[key]
     if not entry then return false end
-    if time() < (entry['until'] or 0) then return true end
+    if time() < (entry['until'] or 0) then
+        return not (entry.price and price and entry.price ~= price)
+    end
     aux.account_data.sniper_snoozed[key] = nil
     return false
 end
@@ -945,6 +950,7 @@ local function unchecked_deal(result, key, price, market, reason, profit, pct, r
     end
     record.commodity = true
     record.deal_unchecked = true
+    record.deal_list_price = price
     put_deal(record, key, result.itemKey, reason, profit, pct, market, round_scope_id)
     known[key] = price
     tally(stats.opened, 'listed unchecked (trade good)')
@@ -997,7 +1003,7 @@ function judge_results(results, seen, pending, build_watch, round_scope_id)
                     -- 0.9.1: its name holds an ignored word
                     known[key] = price
                     tally(stats.reasons, 'ignored')
-                elseif snoozed(price_key) or snoozed(key) then
+                elseif snoozed(price_key, price) or snoozed(key, price) then
                     -- 0.9.1: snoozed; not marked judged, so it is looked at again once the snooze ends
                     tally(stats.reasons, 'snoozed')
                 elseif price_key then
@@ -1331,9 +1337,21 @@ function M.ignored_words()
 end
 
 -- 0.9.1: hides a deal, and its item's other versions, for sniper_snooze_minutes
-local function add_snooze(record)
-    local price_key = record.price_key or record.deal_key
+-- 0.9.2 (Snooze all price): at_price hides only this version at the item list's price it was found
+-- at; any other price shows it again at once
+local function add_snooze(record, at_price)
     local minutes = max(1, aux.account_data.sniper_snooze_minutes or 30)
+    if at_price then
+        aux.account_data.sniper_snoozed[record.deal_key] = {['until'] = time() + minutes * 60, name = record.name,
+            price = record.deal_list_price or ceil(record.unit_buyout_price)}
+        for i = #deals, 1, -1 do
+            if deals[i].deal_key == record.deal_key then
+                tremove(deals, i)
+            end
+        end
+        return
+    end
+    local price_key = record.price_key or record.deal_key
     aux.account_data.sniper_snoozed[price_key] = {['until'] = time() + minutes * 60, name = record.name}
     for i = #deals, 1, -1 do
         if deals[i].deal_key == record.deal_key or (deals[i].price_key or deals[i].deal_key) == price_key then
@@ -1358,6 +1376,16 @@ function M.snooze_all()
     update_deals()
 end
 
+-- 0.9.2: every deal still to buy, each snoozed only at the price it is listed at now
+function M.snooze_all_price()
+    for _, deal in ipairs(shown_deals()) do
+        if not deal.deal_gone then
+            add_snooze(deal, true)
+        end
+    end
+    update_deals()
+end
+
 function M.unsnooze(key)
     aux.account_data.sniper_snoozed[key] = nil
     update_deals()
@@ -1368,7 +1396,11 @@ function M.snoozed_items()
     local items = {}
     for key, entry in pairs(aux.account_data.sniper_snoozed) do
         if snoozed(key) then
-            tinsert(items, {key = key, name = entry.name or key, left = entry['until'] - time()})
+            local name = entry.name or key
+            if entry.price then
+                name = name .. ' at ' .. money.to_string(entry.price, true)
+            end
+            tinsert(items, {key = key, name = name, left = entry['until'] - time()})
         end
     end
     sort(items, function(a, b) return a.left < b.left end)

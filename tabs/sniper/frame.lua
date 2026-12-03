@@ -1010,6 +1010,23 @@ do
     btn:SetScript('OnLeave', function() GameTooltip:Hide() end)
     snooze_all_button = btn
 end
+-- 0.9.2: Snooze all price, like Snooze all but only at each deal's price now
+do
+    local btn = gui.button(frame, gui.font_size.small)
+    btn:SetPoint('RIGHT', snooze_all_button, 'LEFT', -5, 0)
+    btn:SetHeight(22)
+    btn:SetWidth(105)
+    btn:SetText('Snooze all price')
+    btn:SetScript('OnClick', function() snooze_all_price() end)
+    btn:SetScript('OnEnter', function(self)
+        GameTooltip:SetOwner(self, 'ANCHOR_BOTTOM')
+        GameTooltip:AddLine('Snooze all price')
+        GameTooltip:AddLine('Every deal still to buy in the list is not shown at its price now for the minutes in the box. If an item is listed at any other price, it shows again at once. They are listed under Ignored, where a click brings one back early.', 1, 1, 1, true)
+        GameTooltip:Show()
+    end)
+    btn:SetScript('OnLeave', function() GameTooltip:Hide() end)
+    snooze_all_price_button = btn
+end
 
 -- next to the deal count: the price history notice (history_notice) and a Full scan button
 do
