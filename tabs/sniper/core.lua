@@ -229,7 +229,8 @@ function M.debug_report()
         return on and (off_why or 'on') or 'off'
     end
     add(format('Speed-ups: watch list %s (%d items, %d of %d rounds, a full round every %ds); early checks %s; unchecked trade goods %s.',
-        onoff(aux.account_data.sniper_watch, not C_AuctionHouse.SearchForItemKeys and 'not in this game' or watch_off and 'off this visit (no answer)' or nil),
+        onoff(aux.account_data.sniper_watch, not C_AuctionHouse.SearchForItemKeys and 'not in this game' or watch_off and 'off this visit (no answer)'
+            or watch_size() + #deals > WATCH_MAX_KEYS and ('unused: more than ' .. WATCH_MAX_KEYS .. ' items') or nil),
         watch_size(), stats.watch_rounds, stats.rounds, FULL_ROUND_EVERY,
         onoff(aux.account_data.sniper_early, early_off and 'off this visit (list lost)' or nil),
         onoff(aux.account_data.sniper_quick)))
@@ -859,6 +860,10 @@ end
 -- auction house is opened again.
 FULL_ROUND_EVERY = 2 * 60
 WATCH_FAILURES = 2
+-- 0.9.2 build 2: at most this many keys in one key search. The first build sent every watched key
+-- in one request (thousands for Everything) and the game disconnected; a longer watch list means
+-- full rounds, as without it
+WATCH_MAX_KEYS = 500
 local watch = {} -- item key text -> item key
 local watch_count = 0
 local watch_scope -- the scope id the watch list is for
@@ -904,7 +909,8 @@ end
 -- whether this round can be a watch round (queries: the scope's, as scope_queries gives them)
 local function watch_round(queries, round_scope_id)
     return watching_on() and #queries == 1 and not queries[1].validator and watch_scope == round_scope_id
-        and watch_count > 0 and last_full_at and GetTime() - last_full_at < FULL_ROUND_EVERY
+        and watch_count > 0 and watch_count + #deals <= WATCH_MAX_KEYS
+        and last_full_at and GetTime() - last_full_at < FULL_ROUND_EVERY
 end
 
 local function fill_watch_keys()

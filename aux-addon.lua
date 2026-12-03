@@ -332,9 +332,10 @@ function event.AUX_LOADED()
         sniper_snoozed = {},
         sniper_snooze_minutes = 30,
         -- 0.9.2 (speed): the Sniper's watch list, early checks and unchecked trade goods
-        -- (tabs/sniper/core.lua; /aux sniper watch, early, quick)
-        sniper_watch = true,
-        sniper_early = true,
+        -- (tabs/sniper/core.lua; /aux sniper watch, early, quick). Off: the first build had them
+        -- on, and Marcus was disconnected by the auction house with them (see below).
+        sniper_watch = false,
+        sniper_early = false,
         sniper_quick = false,
         replicate_time = 0,
         window = {},
@@ -348,6 +349,14 @@ function event.AUX_LOADED()
         auctionable_items = {},
         merchant_buy = {},
     })
+    -- 0.9.2 build 2: the first 0.9.2 build turned the watch list and early checks on, and with
+    -- them the game disconnected (Marcus, 2026-12-03). Both go off once; each can be turned on
+    -- again with /aux sniper watch or /aux sniper early to find which one does it.
+    if not account_data.sniper_speed_reset then
+        account_data.sniper_watch = false
+        account_data.sniper_early = false
+        account_data.sniper_speed_reset = true
+    end
     do
         local key = format('%s|%s', realm_name(), UnitName'player')
         aux.character[key] = aux.character[key] or {}
