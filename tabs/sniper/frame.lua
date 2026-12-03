@@ -109,7 +109,8 @@ M.columns = {
         align = 'CENTER',
         fill = function(cell, record)
             local units = record.commodity and record.count or (record.auction_count or 1)
-            cell.text:SetText(dim(record, units))
+            -- 0.9.2: an unchecked trade good's units at its price are known once it is clicked
+            cell.text:SetText(dim(record, record.deal_unchecked and '?' or units))
         end,
         cmp = function(a, b, desc)
             return sort_util.compare(a.count * (a.auction_count or 1), b.count * (b.auction_count or 1), desc)

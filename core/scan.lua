@@ -368,25 +368,24 @@ function request(send, events, match, cached)
             dropped = true
         end)
         state.listener_ids[drop_id] = true
-        -- only counted, and only while the timing log is on (see timing_report)
-        local signalled, signal_id
-        if timing then
-            signal_id = aux.event_listener('AUCTION_HOUSE_NEW_RESULTS_RECEIVED', function()
-                signalled = true
-            end)
-            state.listener_ids[signal_id] = true
-        end
+        -- 0.9.2: the game's own "results arrived" event. When it comes and the results are there,
+        -- they are taken at once instead of after the 1s fallback (an item read again often fires
+        -- no results event of its own, so each such read waited a flat second). When the event
+        -- never comes, nothing changes. Still counted for the timing log (see timing_report).
+        local signalled
+        local signal_id = aux.event_listener('AUCTION_HOUSE_NEW_RESULTS_RECEIVED', function()
+            signalled = true
+        end)
+        state.listener_ids[signal_id] = true
         local wait = listen(events, match)
         send()
         local received = wait(TIMEOUT, function(elapsed)
-            return dropped or (cached and elapsed > 1 and cached())
+            return dropped or (cached and (signalled or elapsed > 1) and cached())
         end)
         aux.kill_listener(drop_id)
         state.listener_ids[drop_id] = nil
-        if signal_id then
-            aux.kill_listener(signal_id)
-            state.listener_ids[signal_id] = nil
-        end
+        aux.kill_listener(signal_id)
+        state.listener_ids[signal_id] = nil
         timing_add('answer', GetTime() - t_answer)
         timing_add('requests')
         if signalled then
@@ -518,26 +517,71 @@ function M.key_results(item_keys)
     return list_results(function() C_AuctionHouse.SearchForItemKeys(item_keys, SORTS) end)
 end
 
+-- 0.9.2: params.on_list_page(results) is handed each page of an item list as it arrives (the first
+-- page, then what each request for more added), so a caller can act on it before the rest is in.
+-- A page taken after the 1s fallback (its event never came) is not handed on; the caller gets the
+-- whole list at the end as before and must look for what it has not seen. The callback may send
+-- requests of its own (the Sniper opens possible deals); the list carries on after it.
 function list_results(send)
     local events = {'AUCTION_HOUSE_BROWSE_RESULTS_UPDATED', 'AUCTION_HOUSE_BROWSE_RESULTS_ADDED', 'AUCTION_HOUSE_BROWSE_FAILURE'}
+    local scan_state = state
+    local on_page = state.params.on_list_page
     last_read = nil
+    local added
+    local added_id = aux.event_listener('AUCTION_HOUSE_BROWSE_RESULTS_ADDED', function(results)
+        added = results
+    end)
+    state.listener_ids[added_id] = true
+    local function stop_listening()
+        aux.kill_listener(added_id)
+        state.listener_ids[added_id] = nil
+    end
     local answer = request(send, events)
     if not answer or answer == 'AUCTION_HOUSE_BROWSE_FAILURE' then
+        stop_listening()
         return
     end
+    -- how many results have come so far, kept from the pages so the list is not copied per page
+    local first = C_AuctionHouse.GetBrowseResults()
+    local count = #first
+    if on_page then
+        on_page(first)
+        check_aborted(scan_state)
+    end
+    first = nil
     local whole = true
-    while not C_AuctionHouse.HasFullBrowseResults() do
+    while not C_AuctionHouse.HasFullBrowseResults() and not (state.result and state.result.throttled) do
         -- 0.9.2: a page whose event never came stalled the list for the whole TIMEOUT (20s); the
         -- list having grown (or being whole) counts as the answer after the 1s fallback
-        local before = #C_AuctionHouse.GetBrowseResults()
+        local grown
         local function cached()
-            return C_AuctionHouse.HasFullBrowseResults() or #C_AuctionHouse.GetBrowseResults() > before
+            if C_AuctionHouse.HasFullBrowseResults() then
+                return true
+            end
+            grown = #C_AuctionHouse.GetBrowseResults()
+            return grown > count
         end
+        added = nil
+        -- an item read by on_page is no longer the last search once the list carries on
+        last_read = nil
         answer = request(function() C_AuctionHouse.RequestMoreBrowseResults() end, events, nil, cached)
         if not answer or answer == 'AUCTION_HOUSE_BROWSE_FAILURE' then
             whole = false
             break
         end
+        if answer == 'AUCTION_HOUSE_BROWSE_RESULTS_ADDED' and added then
+            count = count + #added
+            if on_page then
+                on_page(added)
+                check_aborted(scan_state)
+            end
+        else
+            count = grown or #C_AuctionHouse.GetBrowseResults()
+        end
+    end
+    stop_listening()
+    if state.result and state.result.throttled then
+        whole = false
     end
     return C_AuctionHouse.GetBrowseResults(), whole
 end
@@ -1135,6 +1179,15 @@ function scan()
             -- 0.9.1: the item list of these item keys, handed to the query's own on_results (nil when
             -- it could not be had); a later query of the same scan can still take what it adds
             get_query().on_results(key_results(get_query().search_keys))
+        elseif get_query().watch_keys and state.params.on_item_list then
+            -- 0.9.2: the Sniper's watch list, an item list of these item keys handed on like a browse
+            -- (on_list_page, on_item_list), so a round can read a few thousand keys instead of the
+            -- whole auction house
+            local results, whole = key_results(get_query().watch_keys)
+            note_list(results, whole)
+            if results then
+                state.params.on_item_list(results, get_query(), whole)
+            end
         elseif get_query().item_keys then
             scan_item_keys(get_query().item_keys)
         elseif state.params.fast or state.params.on_item_list then
@@ -1148,7 +1201,7 @@ function scan()
             if not results then
                 -- said by note_list
             elseif state.params.on_item_list then
-                state.params.on_item_list(results, get_query())
+                state.params.on_item_list(results, get_query(), whole)
             else
                 scan_item_list(results)
             end

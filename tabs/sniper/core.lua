@@ -152,7 +152,7 @@ end
 -- /aux debug sniper: what the Sniper did with every item since Start (or a settings change)
 local stats
 local function reset_stats()
-    stats = {since = time(), rounds = 0, items = 0, reasons = {}, candidates = 0, opened = {}, misses = {}}
+    stats = {since = time(), rounds = 0, watch_rounds = 0, items = 0, reasons = {}, candidates = 0, opened = {}, misses = {}}
     stats.time = new_split() -- every finished round's split, added up
     last_split = nil
 end
@@ -222,9 +222,17 @@ function M.debug_report()
             split.opened / rounds, split.open_seconds / rounds, split.open_requests / rounds, other / rounds)
     end
     if last_split then
-        add(split_line('Last round', last_split, 1))
+        add(split_line(last_watch_round and 'Last round (watch list)' or 'Last round (full)', last_split, 1))
         add(split_line('Average round', stats.time, stats.rounds))
     end
+    local function onoff(on, off_why)
+        return on and (off_why or 'on') or 'off'
+    end
+    add(format('Speed-ups: watch list %s (%d items, %d of %d rounds, a full round every %ds); early checks %s; unchecked trade goods %s.',
+        onoff(aux.account_data.sniper_watch, not C_AuctionHouse.SearchForItemKeys and 'not in this game' or watch_off and 'off this visit (no answer)' or nil),
+        watch_size(), stats.watch_rounds, stats.rounds, FULL_ROUND_EVERY,
+        onoff(aux.account_data.sniper_early, early_off and 'off this visit (list lost)' or nil),
+        onoff(aux.account_data.sniper_quick)))
     add('Turned down on the item list:')
     for reason, n in pairs(stats.reasons) do
         add(format('  %s: %d', reason, n))
@@ -496,30 +504,37 @@ function check_item(item_key, key, price, other_keys, round_reads, validator, ro
             tremove(tiers, i)
         end
     end
+    cheapest.deal_read_at = GetTime()
+    cheapest.deal_tiers = cheapest.commodity and tiers or nil
+    put_deal(cheapest, key, item_key, reason, profit, pct, market, round_scope_id)
+end
+
+-- a deal found (record: its cheapest auction, or for an unchecked trade good its list row) goes into
+-- the table in place of the item's old one, with a sound when it is new or its price changed
+function put_deal(record, key, item_key, reason, profit, pct, market, round_scope_id)
+    local old = find_deal(key)
     -- the usual price is only shown when it rests on enough history to be trusted
-    local usual, vendor, days = item_facts(cheapest.price_key or cheapest.item_key, cheapest.item_id)
-    cheapest.deal_history, cheapest.deal_vendor, cheapest.deal_days = usual, vendor, days
+    local usual, vendor, days = item_facts(record.price_key or record.item_key, record.item_id)
+    record.deal_history, record.deal_vendor, record.deal_days = usual, vendor, days
     if (days or 0) < MIN_DAYS then
         usual = nil
     end
-    cheapest.deal_key = key
-    cheapest.deal_item_key = item_key -- to read the item again when the deal is selected
-    cheapest.deal_scope = round_scope_id
-    cheapest.deal_reason = reason
-    cheapest.deal_market = market
-    cheapest.deal_read_at = GetTime()
-    cheapest.deal_profit = profit
-    cheapest.deal_percent = pct
-    cheapest.deal_usual = usual and max(usual, vendor or 0) or nil
-    cheapest.deal_tiers = cheapest.commodity and tiers or nil
-    local same = old and not old.deal_gone and ceil(old.unit_buyout_price) == ceil(cheapest.unit_buyout_price)
-    cheapest.deal_found = same and old.deal_found or time()
+    record.deal_key = key
+    record.deal_item_key = item_key -- to read the item again when the deal is selected
+    record.deal_scope = round_scope_id
+    record.deal_reason = reason
+    record.deal_market = market
+    record.deal_profit = profit
+    record.deal_percent = pct
+    record.deal_usual = usual and max(usual, vendor or 0) or nil
+    local same = old and not old.deal_gone and ceil(old.unit_buyout_price) == ceil(record.unit_buyout_price)
+    record.deal_found = same and old.deal_found or time()
     -- a row kept in place while a deal is selected stays there with the new read (H-010, finding 3)
-    cheapest.row_pin = old and old.row_pin
+    record.row_pin = old and old.row_pin
     if old then
         tremove(deals, aux.key(deals, old))
     end
-    tinsert(deals, cheapest)
+    tinsert(deals, record)
     trim_deals()
     deals_changed = true
     if not same then
@@ -765,6 +780,7 @@ end
 local function scope_changed()
     aux.wipe(known)
     aux.wipe(markets)
+    forget_watch()
     -- If currently running (mid-round or pausing between rounds), restart immediately so the player
     -- does not wait ~35s for an Everything round to finish before their narrow scope starts.
     if running then
@@ -827,14 +843,124 @@ local function snoozed(key)
     return false
 end
 
-function check_list(results, seen, validator, round_scope_id)
+-- 0.9.2 (speed, Marcus): the watch list. A full round reads the item list of the whole scope (about
+-- 38s for Everything on Forever); most of its items can never be a deal at the player's settings
+-- (gray, too little history, or worth too little for the minimum profit). Each full round adds the
+-- item keys that can to watch, and the rounds between full ones ask for only those
+-- (C_AuctionHouse.SearchForItemKeys), with the live deals' keys. A full round still comes every
+-- FULL_ROUND_EVERY seconds for items listed since, and after a change of settings, scope or day.
+-- Only for a scope of one query without a filter of its own (a Search Favorite with one is read in
+-- full every round, as before). Two key searches in a row without an answer turn it off until the
+-- auction house is opened again.
+FULL_ROUND_EVERY = 2 * 60
+WATCH_FAILURES = 2
+local watch = {} -- item key text -> item key
+local watch_count = 0
+local watch_scope -- the scope id the watch list is for
+local watch_keys = {} -- the list handed to a watch round, refilled each one
+local last_full_at -- GetTime() of the last full round that got the whole list
+local watch_failures = 0
+watch_off = false -- this visit: the key searches did not answer
+early_off = false -- this visit: a list came back partial after early checks (below)
+
+function M.watch_size()
+    return watch_count
+end
+
+function forget_watch()
+    aux.wipe(watch)
+    watch_count = 0
+    watch_scope = nil
+    last_full_at = nil
+end
+
+-- whether an item can ever be a deal at the minimum profit, whatever it is listed at (judge's rule
+-- at the lowest price there is); an item or gear name the game has not loaded yet counts as yes
+local function worth_watching(price_key, item_id, min_profit)
+    if not price_key then
+        return true
+    end
+    local usual, vendor, days = item_facts(price_key, item_id)
+    if usual == nil and vendor == nil then
+        return true
+    end
+    vendor = vendor or 0
+    if vendor - 1 >= min_profit then
+        return true
+    end
+    local reference = usual and usual > 0 and max(usual, vendor)
+    return reference and (days or 0) >= MIN_DAYS and floor(reference * (1 - AUCTION_CUT)) - 1 >= min_profit or false
+end
+
+local function watching_on()
+    return aux.account_data.sniper_watch and not watch_off and C_AuctionHouse.SearchForItemKeys ~= nil
+end
+
+-- whether this round can be a watch round (queries: the scope's, as scope_queries gives them)
+local function watch_round(queries, round_scope_id)
+    return watching_on() and #queries == 1 and not queries[1].validator and watch_scope == round_scope_id
+        and watch_count > 0 and last_full_at and GetTime() - last_full_at < FULL_ROUND_EVERY
+end
+
+local function fill_watch_keys()
+    aux.wipe(watch_keys)
+    for _, item_key in pairs(watch) do
+        tinsert(watch_keys, item_key)
+    end
+    -- a live deal is always asked about, so the round can tell when it sold (one deal per key)
+    for _, deal in ipairs(deals) do
+        if not deal.deal_gone and deal.deal_item_key and not watch[deal.deal_key] then
+            tinsert(watch_keys, deal.deal_item_key)
+        end
+    end
+    return watch_keys
+end
+
+-- 0.9.2 (speed): early checks. The item list comes a page at a time (about 500 items each); each
+-- page is judged as it arrives and its possible deals are opened at once, so a deal on the second
+-- page shows up before the sixteenth arrives. Gear with an ending waits for the whole list: its other
+-- versions, which can sit on any page, count toward today's market (review H-008, finding 3). If a
+-- list comes back partial after early checks, the auction house does not keep the list across them,
+-- and they are off until it is opened again.
+local function early_on()
+    return aux.account_data.sniper_early and not early_off
+end
+
+-- 0.9.2 (speed): unchecked trade goods. A trade good has no bids, so its lowest price on the list is
+-- a real buyout, and the buy bar asks the server for the price before buying anyway. When it looks
+-- like a deal against a known market (one read or from the Full scan, so FB-036's check still
+-- holds) and none of its units are the player's own, it is listed from the list without opening it
+-- (one request less before the sound) and read when it is clicked. Off by default.
+local function unchecked_deal(result, key, price, market, reason, profit, pct, round_scope_id)
+    if not (aux.account_data.sniper_quick and market) or result.containsOwnerItem then
+        return false
+    end
+    local key_info = C_AuctionHouse.GetItemKeyInfo(result.itemKey)
+    if not (type(key_info) == 'table' and key_info.isCommodity) then
+        return false
+    end
+    local record = info.browse_record(result)
+    if not record then
+        return false
+    end
+    record.commodity = true
+    record.deal_unchecked = true
+    put_deal(record, key, result.itemKey, reason, profit, pct, market, round_scope_id)
+    known[key] = price
+    tally(stats.opened, 'listed unchecked (trade good)')
+    return true
+end
+
+-- Judge items of one round's item list (a page, or the whole list), adding those that look like a
+-- deal to pending ({result, price_key, profit}). An item already in seen this round is skipped (the
+-- whole list at the end holds the pages judged already). build_watch: a full round adds the items
+-- worth watching to the watch list.
+function judge_results(results, seen, pending, build_watch, round_scope_id)
     local percent, min_profit = settings()
-    local candidates = {}
-    aux.wipe(versions)
     for i, result in ipairs(results) do
         local price = result.minPrice or 0
-        if (result.totalQuantity or 0) > 0 and price > 0 then
-            local key = scan.item_key_string(result.itemKey)
+        local key = (result.totalQuantity or 0) > 0 and price > 0 and scan.item_key_string(result.itemKey)
+        if key and not seen[key] then
             seen[key] = price
             -- gear versions by item ID (a number, no work for the rest; review H-008, finding 8)
             if (result.itemKey.itemSuffix or 0) ~= 0 then
@@ -848,11 +974,19 @@ function check_list(results, seen, validator, round_scope_id)
                     tinsert(entry, result)
                 end
             end
+            local price_key
+            if build_watch and not watch[key] then
+                price_key = info.item_key_price_key(result.itemKey)
+                if worth_watching(price_key, result.itemKey.itemID, min_profit) then
+                    watch[key] = result.itemKey
+                    watch_count = watch_count + 1
+                end
+            end
             -- the selected deal is not opened while it can be bought, and not marked judged: the
             -- first round after it is let go opens it (H-010, finding 1)
             if not aux.account_data.sniper_ignored[key] and known[key] ~= price and key ~= selected_live_key() then
                 -- 0.8: prices are kept per ending (info.price_key), the list's key is a version
-                local price_key = info.item_key_price_key(result.itemKey)
+                price_key = price_key or info.item_key_price_key(result.itemKey)
                 local usual, vendor, days
                 stats.items = stats.items + 1
                 if price_key and price_key ~= key and aux.account_data.sniper_ignored[price_key] then
@@ -877,10 +1011,12 @@ function check_list(results, seen, validator, round_scope_id)
                     -- those deals were missed until their price changed (found with the slow test
                     -- auction house)
                     local market = remembered_market(key, price_key, price)
-                    local reason, profit = judge(price, usual, vendor, days, percent, min_profit, market)
+                    local reason, profit, pct = judge(price, usual, vendor, days, percent, min_profit, market)
                     if reason then
-                        tinsert(candidates, {result = result, price_key = price_key, profit = profit})
                         stats.candidates = stats.candidates + 1
+                        if not unchecked_deal(result, key, price, market, reason, profit, pct, round_scope_id) then
+                            tinsert(pending, {result = result, price_key = price_key, profit = profit})
+                        end
                     else
                         local why, why_pct = why_not(price, usual, vendor, days, percent, min_profit, market)
                         tally(stats.reasons, why)
@@ -900,15 +1036,28 @@ function check_list(results, seen, validator, round_scope_id)
         -- by the clock (0.8.2.1, outside review R-07), every 200 items without one
         aux.coro_slice(i, 200)
     end
-    -- each one is a request (and one per other version of a gear name): shown as "checking 12
-    -- possible deals (3 done)" while it runs
-    -- 0.9.2: the biggest profit per item first, so the best deal of a burst (after a Full scan or a
-    -- settings change) is on screen before the small ones are opened
-    sort(candidates, function(a, b) return a.profit > b.profit end)
-    checking = {done = 0, total = #candidates}
-    local round_reads = {}
+end
+
+-- Open the possible deals in pending (all of them, or with early only those without a gear ending),
+-- taking them out of it. Each one is a request (and one per other version of a gear name): shown as
+-- "checking 12 possible deals (3 done)" while it runs. Returns how many were opened.
+-- 0.9.2: the biggest profit per item first, so the best deal of a burst (after a Full scan or a
+-- settings change) is on screen before the small ones are opened
+function open_candidates(pending, early, round_reads, validator, round_scope_id)
+    local batch = {}
+    for i = #pending, 1, -1 do
+        if not early or (pending[i].result.itemKey.itemSuffix or 0) == 0 then
+            tinsert(batch, tremove(pending, i))
+        end
+    end
+    if not batch[1] then
+        return 0
+    end
+    sort(batch, function(a, b) return a.profit > b.profit end)
+    checking = {done = 0, total = #batch}
     local t_open, requests_before = GetTime(), scan.requests_sent()
-    for _, candidate in ipairs(candidates) do
+    local opened = 0
+    for _, candidate in ipairs(batch) do
         if scan.is_throttled() then
             break
         end
@@ -917,13 +1066,15 @@ function check_list(results, seen, validator, round_scope_id)
         -- selected while the round opened the ones before it
         if key ~= selected_live_key() then
             check_item(result.itemKey, key, result.minPrice, other_versions(result, candidate.price_key), round_reads, validator, round_scope_id)
-            round_split.opened = round_split.opened + 1
+            opened = opened + 1
         end
         checking.done = checking.done + 1
     end
+    round_split.opened = round_split.opened + opened
     round_split.open_seconds = round_split.open_seconds + GetTime() - t_open
     round_split.open_requests = round_split.open_requests + scan.requests_sent() - requests_before
     checking = nil
+    return opened
 end
 
 -- after a round: a deal whose item is gone from the list, or whose lowest price went up, sold.
@@ -956,8 +1107,14 @@ function M.forget_on_new_day(day)
     if day ~= judged_day then
         judged_day = day
         aux.wipe(known)
+        -- 0.9.2: and the next round is a full one, since items may have reached MIN_DAYS
+        last_full_at = nil
     end
 end
+
+-- 0.9.2 (speed): a round that took this long already gave the throttle its rest; the next starts at once
+LONG_ROUND = 5
+last_watch_round = false -- whether the last finished round was a watch round
 
 function start_round()
     active = true
@@ -970,8 +1127,19 @@ function start_round()
     local got_list
     local round_count = 0
     local queries, round_scope_id = scope_queries()
+    local watching = watch_round(queries, round_scope_id)
+    -- a full round of a scope the watch list is not for starts it afresh
+    local build_watch = not watching and watching_on() and #queries == 1 and not queries[1].validator
+    if build_watch and watch_scope ~= round_scope_id then
+        forget_watch()
+        watch_scope = round_scope_id
+    end
+    if watching then
+        queries = {{watch_keys = fill_watch_keys()}}
+    end
     round_split = new_split()
-    local t_query, requests_before
+    local pending, round_reads = {}, {}
+    local t_query, requests_before, open_seconds_before, open_requests_before, validator, early_opened
     scan.start{
         type = 'list',
         priority = scan.PRIORITY_WATCH,
@@ -979,16 +1147,33 @@ function start_round()
         -- 0.8.2.2 (FB-055, Tyler): common quality and up; 0.9 build 4 (FB-055): narrowable by
         -- category, minimum quality, or Search Favorite.
         queries = queries,
-        on_start_query = function()
+        on_start_query = function(index)
             t_query, requests_before = GetTime(), scan.requests_sent()
+            open_seconds_before, open_requests_before = round_split.open_seconds, round_split.open_requests
+            validator = queries[index] and queries[index].validator
+            early_opened = false
+            aux.wipe(versions)
         end,
-        on_item_list = function(results, query)
-            round_split.list_seconds = round_split.list_seconds + GetTime() - t_query
-            round_split.list_requests = round_split.list_requests + scan.requests_sent() - requests_before
+        on_list_page = function(page)
+            judge_results(page, seen, pending, build_watch, round_scope_id)
+            if early_on() and open_candidates(pending, true, round_reads, validator, round_scope_id) > 0 then
+                early_opened = true
+            end
+        end,
+        on_item_list = function(results, query, whole)
+            -- the list's own time and requests, without the early checks made while it came in
+            round_split.list_seconds = round_split.list_seconds + GetTime() - t_query - (round_split.open_seconds - open_seconds_before)
+            round_split.list_requests = round_split.list_requests + scan.requests_sent() - requests_before - (round_split.open_requests - open_requests_before)
+            if early_opened and not whole and not early_off and not scan.is_throttled() then
+                early_off = true
+                aux.print('Sniper: the auction house lost the item list while deals were checked early, so early checks are off until you open it again.')
+            end
             got_list = true
             round_count = round_count + #results
             last_count = round_count
-            check_list(results, seen, query and query.validator, round_scope_id)
+            -- pages that came without their event (and a list of one page) are judged here
+            judge_results(results, seen, pending, build_watch, round_scope_id)
+            open_candidates(pending, false, round_reads, validator, round_scope_id)
         end,
         on_complete = function(result)
             active = false
@@ -998,9 +1183,26 @@ function start_round()
             -- every deal gone; they stayed gone, since an item is opened again only when its price
             -- changes. A list that arrived in part did the same to the deals past its end.
             local whole = got_list and not (result and (result.no_list or result.partial_list))
+            if watching then
+                if got_list then
+                    watch_failures = 0
+                elseif result and result.no_list and not result.throttled then
+                    watch_failures = watch_failures + 1
+                    if watch_failures >= WATCH_FAILURES then
+                        watch_off = true
+                        aux.print('Sniper: the auction house did not answer searches for the watch list, so every round reads the whole list until you open it again.')
+                    end
+                end
+            elseif build_watch and whole then
+                last_full_at = GetTime()
+            end
             if got_list then
                 round = round + 1
                 stats.rounds = stats.rounds + 1
+                if watching then
+                    stats.watch_rounds = stats.watch_rounds + 1
+                end
+                last_watch_round = watching
                 history_days_known = true
                 last_seconds = GetTime() - t0
                 round_split.seconds = last_seconds
@@ -1012,7 +1214,7 @@ function start_round()
             if whole then
                 mark_gone(seen, round_scope_id)
             end
-            next_round_at = GetTime() + ROUND_PAUSE
+            next_round_at = GetTime() + (got_list and last_seconds >= LONG_ROUND and 0 or ROUND_PAUSE)
             deals_changed = true
         end,
         on_abort = function()
@@ -1045,6 +1247,8 @@ function M.settings_changed()
     reset_stats()
     aux.wipe(known)
     aux.wipe(markets)
+    -- 0.9.2: what is worth watching depends on the minimum profit
+    forget_watch()
     update_deals()
 end
 
@@ -1291,6 +1495,8 @@ function aux.event.CLOSE()
     next_round_at = nil
     -- review H-008, finding 5: markets read are for this visit only
     aux.wipe(markets)
+    -- 0.9.2: a speed-up turned off for a visit is tried again on the next
+    watch_off, early_off, watch_failures = false, false, 0
 end
 
 function tab.OPEN()
@@ -1329,12 +1535,14 @@ function M.status()
         return 'Holding', 'while this item is selected, so Buy works; click it again to go on'
     end
     local done = round > 0 and format('round %d, %s items in %.1fs', round, last_count or 0, last_seconds or 0) or 'first round'
+    -- 0.9.2: a round of the watch list only (see watch_round)
+    local watched = last_watch_round and ' (watch list)' or ''
     if checking and checking.total > 0 then
-        return 'Watching', format('%s; checking %d possible %s (%d done)', done, checking.total, checking.total == 1 and 'deal' or 'deals', checking.done)
+        return 'Watching', format('%s%s; checking %d possible %s (%d done)', done, watched, checking.total, checking.total == 1 and 'deal' or 'deals', checking.done)
     elseif round == 0 then
         return 'Watching', 'first round, reading the item list...'
     end
-    return 'Watching', format('round %d, %s items in %.1fs', round, last_count or 0, last_seconds or 0)
+    return 'Watching', format('round %d, %s items in %.1fs%s', round, last_count or 0, last_seconds or 0, watched)
 end
 
 -- buying
@@ -1398,6 +1606,12 @@ local function refresh_deal(record)
                 sort(tiers, function(a, b) return a.unit_buyout_price < b.unit_buyout_price end)
                 if tiers[1] then
                     record.deal_tiers = tiers
+                    -- 0.9.2: an unchecked trade good (listed from the item list) is checked now
+                    if record.deal_unchecked then
+                        record.deal_unchecked = nil
+                        deals_changed = true
+                    end
+                    record.deal_read_at = GetTime()
                     if checked == record then
                         show_commodity_bar(record)
                     end
@@ -1446,7 +1660,7 @@ local function refresh_deal(record)
             end
             set_gone(record)
             if checked == record then
-                buy_bar.show_note(record.name, 'Sold before you could buy it', aux.color.red)
+                buy_bar.show_note(record.name, record.deal_unchecked and 'Not a deal once its listings were read' or 'Sold before you could buy it', aux.color.red)
             end
         end,
         on_abort = function()

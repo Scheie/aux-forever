@@ -331,6 +331,11 @@ function event.AUX_LOADED()
         -- 0.9.1: deals hidden for a while (Snooze): price key -> {until = time(), name = ...}
         sniper_snoozed = {},
         sniper_snooze_minutes = 30,
+        -- 0.9.2 (speed): the Sniper's watch list, early checks and unchecked trade goods
+        -- (tabs/sniper/core.lua; /aux sniper watch, early, quick)
+        sniper_watch = true,
+        sniper_early = true,
+        sniper_quick = false,
         replicate_time = 0,
         window = {},
         background_opacity = 1,
