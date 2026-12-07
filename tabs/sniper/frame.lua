@@ -724,6 +724,7 @@ do
     local MENU_W = 300
     local ROW_H = 20
     local ITEM_ROWS = 12
+    local SNOOZE_ROWS = 8
     local offset = 0 -- the first ignored item shown (mouse wheel)
 
     local btn = gui.button(frame, gui.font_size.small)
@@ -816,6 +817,12 @@ do
         add_button:ClearAllPoints()
         add_button:SetPoint('LEFT', word_input, 'RIGHT', 4, 0)
         y = y - 26
+        -- 0.9.2: the buttons at the top; at the bottom a long list (many words or snoozes) pushed
+        -- them off the screen
+        all_button:ClearAllPoints()
+        all_button:SetPoint('TOPLEFT', 8, y)
+        if ignored_count() > 0 then all_button:Enable() else all_button:Disable() end
+        y = y - 28
         for _, word in ipairs(ignored_words()) do
             n = n + 1
             local r = row(n)
@@ -865,9 +872,11 @@ do
             y = y - 6
             snoozed_title:ClearAllPoints()
             snoozed_title:SetPoint('TOPLEFT', 10, y)
+            snoozed_title:SetText(#snoozes > SNOOZE_ROWS and format('SNOOZED  %d of %d', SNOOZE_ROWS, #snoozes) or 'SNOOZED')
             snoozed_title:Show()
             y = y - 16
-            for _, item in ipairs(snoozes) do
+            for i = 1, min(#snoozes, SNOOZE_ROWS) do
+                local item = snoozes[i]
                 n = n + 1
                 local r = row(n)
                 r:ClearAllPoints()
@@ -884,12 +893,7 @@ do
             snoozed_title:Hide()
         end
 
-        y = y - 6
-        all_button:ClearAllPoints()
-        all_button:SetPoint('TOPLEFT', 8, y)
-        if ignored_count() > 0 then all_button:Enable() else all_button:Disable() end
-        y = y - 22
-        gui.set_size(menu, MENU_W, -y + 8)
+        gui.set_size(menu, MENU_W, -y + 6)
     end
     M.populate_ignored_menu = populate
 
