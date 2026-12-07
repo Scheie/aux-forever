@@ -189,9 +189,16 @@ listing:SetHandler('OnClick', function(row, button)
     if button == 'LeftButton' then
         click_deal(row.record)
     elseif button == 'RightButton' then
-        local item_id = row.record.item_id
+        -- 0.9.2: gear with an ending is searched by its full name ("... of shadow wrath/exact"), as
+        -- the Post tab does; the item's own name listed every ending
+        local record = row.record
         aux.set_tab(1)
-        search_tab.search_item(item_id)
+        if record.name then
+            search_tab.set_filter(strlower(record.name) .. '/exact')
+            search_tab.execute(nil, false)
+        else
+            search_tab.search_item(record.item_id)
+        end
     end
 end)
 
