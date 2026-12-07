@@ -116,7 +116,14 @@ M.columns = {
             cell.text:SetText(status_text(record))
         end,
         cmp = function(a, b, desc)
-            return sort_util.compare(STATUS_RANK[auction_status(a)] or 9, STATUS_RANK[auction_status(b)] or 9, desc)
+            local status_a, amount_a = auction_status(a)
+            local status_b, amount_b = auction_status(b)
+            local order = sort_util.compare(STATUS_RANK[status_a] or 9, STATUS_RANK[status_b] or 9, desc)
+            -- 0.9.2: undercut ones by how much, the smallest first (and so first for Cancel undercut)
+            if order == sort_util.EQ and status_a == 'undercut' then
+                return sort_util.compare(amount_a, amount_b, desc)
+            end
+            return order
         end,
     },
 }
