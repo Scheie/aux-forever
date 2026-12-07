@@ -860,14 +860,21 @@ end
 -- auction house is opened again.
 FULL_ROUND_EVERY = 2 * 60
 WATCH_FAILURES = 2
--- 0.9.2 build 2: at most this many keys in one key search. The first build sent every watched key
--- in one request (thousands for Everything) and the game disconnected; a longer watch list means
--- full rounds, as without it
-WATCH_MAX_KEYS = 500
+-- 0.9.2 build 2: the first build sent every watched key in one request (thousands for Everything)
+-- and the game disconnected. A watch list longer than WATCH_MAX_KEYS means full rounds, as without it.
+-- 0.9.2 build 4: the watch list is asked for in batches of about this many keys, most promising
+-- first (live deals, then items that looked like a deal before, then by what they are worth), and
+-- each batch is judged and its deals opened before the next is sent: a deal in the first batch shows
+-- after one request instead of after the whole round. The versions of one gear name share a batch
+-- (their market is judged together), so a batch can be a little bigger. With small requests the
+-- watch list can be longer.
+WATCH_BATCH = 50
+WATCH_MAX_KEYS = 1000
 local watch = {} -- item key text -> item key
+local watch_value = {} -- item key text -> what one is worth at most (copper), for the order
+local watch_hits = {} -- item key text -> how often it looked like a deal this session
 local watch_count = 0
 local watch_scope -- the scope id the watch list is for
-local watch_keys = {} -- the list handed to a watch round, refilled each one
 local last_full_at -- GetTime() of the last full round that got the whole list
 local watch_failures = 0
 watch_off = false -- this visit: the key searches did not answer
@@ -879,27 +886,29 @@ end
 
 function forget_watch()
     aux.wipe(watch)
+    aux.wipe(watch_value)
     watch_count = 0
     watch_scope = nil
     last_full_at = nil
 end
 
 -- whether an item can ever be a deal at the minimum profit, whatever it is listed at (judge's rule
--- at the lowest price there is); an item or gear name the game has not loaded yet counts as yes
+-- at the lowest price there is): what one is worth at most (copper), or nil when it cannot. An item
+-- or gear name the game has not loaded yet is watched, worth 0 (last in the order).
 local function worth_watching(price_key, item_id, min_profit)
     if not price_key then
-        return true
+        return 0
     end
     local usual, vendor, days = item_facts(price_key, item_id)
     if usual == nil and vendor == nil then
-        return true
+        return 0
     end
     vendor = vendor or 0
-    if vendor - 1 >= min_profit then
-        return true
+    local reference = usual and usual > 0 and (days or 0) >= MIN_DAYS and floor(max(usual, vendor) * (1 - AUCTION_CUT)) or 0
+    local value = max(vendor, reference)
+    if value - 1 >= min_profit then
+        return value
     end
-    local reference = usual and usual > 0 and max(usual, vendor)
-    return reference and (days or 0) >= MIN_DAYS and floor(reference * (1 - AUCTION_CUT)) - 1 >= min_profit or false
 end
 
 local function watching_on()
@@ -913,18 +922,47 @@ local function watch_round(queries, round_scope_id)
         and last_full_at and GetTime() - last_full_at < FULL_ROUND_EVERY
 end
 
-local function fill_watch_keys()
-    aux.wipe(watch_keys)
-    for _, item_key in pairs(watch) do
-        tinsert(watch_keys, item_key)
+-- The watch round's queries: one key search per batch (WATCH_BATCH), most promising first. A live
+-- deal is always asked about, so the round can tell when it sold (one deal per key).
+local function watch_queries()
+    local groups, by_id = {}, {}
+    local function add(key, item_key, score)
+        local id = item_key.itemID
+        local group = by_id[id]
+        if not group then
+            group = {score = score}
+            by_id[id] = group
+            tinsert(groups, group)
+        end
+        tinsert(group, item_key)
+        group.score = max(group.score, score)
     end
-    -- a live deal is always asked about, so the round can tell when it sold (one deal per key)
+    -- the order: live deals, then items that looked like a deal this session, then by worth
+    local TIER = 1e13
+    local live = {}
     for _, deal in ipairs(deals) do
-        if not deal.deal_gone and deal.deal_item_key and not watch[deal.deal_key] then
-            tinsert(watch_keys, deal.deal_item_key)
+        if not deal.deal_gone and deal.deal_item_key and not live[deal.deal_key] then
+            live[deal.deal_key] = true
+            add(deal.deal_key, deal.deal_item_key, 2 * TIER)
         end
     end
-    return watch_keys
+    for key, item_key in pairs(watch) do
+        if not live[key] then
+            add(key, item_key, ((watch_hits[key] or 0) > 0 and TIER or 0) + min(watch_value[key] or 0, TIER - 1))
+        end
+    end
+    sort(groups, function(a, b) return a.score > b.score end)
+    local queries, batch = {}, nil
+    for _, group in ipairs(groups) do
+        if not batch or #batch > 0 and #batch + #group > WATCH_BATCH then
+            batch = {}
+            tinsert(queries, {watch_keys = batch})
+        end
+        for _, item_key in ipairs(group) do
+            tinsert(batch, item_key)
+        end
+    end
+    return queries
 end
 
 -- 0.9.2 (speed): early checks. The item list comes a page at a time (about 500 items each); each
@@ -989,8 +1027,10 @@ function judge_results(results, seen, pending, build_watch, round_scope_id)
             local price_key
             if build_watch and not watch[key] then
                 price_key = info.item_key_price_key(result.itemKey)
-                if worth_watching(price_key, result.itemKey.itemID, min_profit) then
+                local value = worth_watching(price_key, result.itemKey.itemID, min_profit)
+                if value then
                     watch[key] = result.itemKey
+                    watch_value[key] = value
                     watch_count = watch_count + 1
                 end
             end
@@ -1026,6 +1066,7 @@ function judge_results(results, seen, pending, build_watch, round_scope_id)
                     local reason, profit, pct = judge(price, usual, vendor, days, percent, min_profit, market)
                     if reason then
                         stats.candidates = stats.candidates + 1
+                        watch_hits[key] = (watch_hits[key] or 0) + 1
                         if not unchecked_deal(result, key, price, market, reason, profit, pct, round_scope_id) then
                             tinsert(pending, {result = result, price_key = price_key, profit = profit})
                         end
@@ -1147,7 +1188,7 @@ function start_round()
         watch_scope = round_scope_id
     end
     if watching then
-        queries = {{watch_keys = fill_watch_keys()}}
+        queries = watch_queries()
     end
     round_split = new_split()
     local pending, round_reads = {}, {}
@@ -1196,14 +1237,15 @@ function start_round()
             -- changes. A list that arrived in part did the same to the deals past its end.
             local whole = got_list and not (result and (result.no_list or result.partial_list))
             if watching then
-                if got_list then
-                    watch_failures = 0
-                elseif result and result.no_list and not result.throttled then
+                -- a batch without an answer counts as a failed key search
+                if result and result.no_list and not result.throttled then
                     watch_failures = watch_failures + 1
                     if watch_failures >= WATCH_FAILURES then
                         watch_off = true
                         aux.print('Sniper: the auction house did not answer searches for the watch list, so every round reads the whole list until you open it again.')
                     end
+                elseif got_list then
+                    watch_failures = 0
                 end
             elseif build_watch and whole then
                 last_full_at = GetTime()
