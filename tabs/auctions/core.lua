@@ -96,6 +96,12 @@ end
 -- the exact version alone said "Only one listed" with others of the name for sale. Such gear is read
 -- with a name search of the item (every version), anything else by its item key as before.
 function M.check_prices()
+    -- 0.9.2: a click while a check runs is ignored (the button is off then). It used to start the
+    -- check over, and stopping the old one cleared the new one's progress, so the line went back
+    -- to "Prices checked ..." while it ran: the button looked dead.
+    if checking then
+        return
+    end
     local keys, item_ids, queries, wanted, seen, highest, lowest = {}, {}, {}, {}, {}, {}, {}
     for _, record in ipairs(listing.records or empty) do
         if record.sale_status ~= 1 and record.item_search_key then
@@ -124,6 +130,7 @@ function M.check_prices()
         end
     end
     if #queries == 0 and #keys == 0 then
+        aux.print('Check prices: none of your auctions is for sale, so there is nothing to check.')
         return
     end
     local found = {}
@@ -183,11 +190,15 @@ function M.check_prices()
     end
     -- 0.8 (review H-002, finding 5): a name search reads every version of the item, so how many items
     -- are left is not known in advance; then only the count read so far is shown
-    checking = {done = 0, total = by_name == 0 and #keys or nil}
+    local progress = {done = 0, total = by_name == 0 and #keys or nil}
     scan.start{
         type = 'list',
         quiet = true,
         queries = queries,
+        -- set once the scan it replaces (if any) has stopped, so that one's on_abort cannot clear it
+        on_scan_start = function()
+            checking = progress
+        end,
         -- 0.9.1: a name search reads only the versions of your own endings ("Ritual Belt of the
         -- Owl" is not read for a Ritual Belt of the Bear); one whose name has not loaded is read
         skip_key = function(result)

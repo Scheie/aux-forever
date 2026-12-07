@@ -263,6 +263,11 @@ do
             checked = 'Prices not checked yet'
         end
         set(checked_label, 'checked', checked)
+        local can_check = not checking
+        if last.can_check ~= can_check then
+            last.can_check = can_check
+            if can_check then check_button:Enable() else check_button:Disable() end
+        end
 
         local next = next_undercut()
         local undercut = counts.undercut or 0
