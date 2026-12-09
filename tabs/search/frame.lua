@@ -490,7 +490,7 @@ for _ = 1, 5 do
 			    end
 		    end
 	    elseif button == 'RightButton' then
-		    search_item(row.record.item_id)
+		    search_item(row.record.item_id, row.record.name)
 	    end
     end)
     table:SetHandler('OnSelectionChanged', function(rt, datum)

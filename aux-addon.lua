@@ -680,9 +680,10 @@ function AUCTION_HOUSE_SHOW()
     end
     frame:Show()
     set_tab(1)
-    -- auxForever: undercut mode is a choice for the moment, so it starts off every visit and stays
-    -- as clicked until the auction house closes (Tyler, 2026-10-17, FB-018: no setting for it)
-    post.set_undercut_mode(false)
+    -- auxForever: undercut mode is a choice for the moment, so it starts afresh every visit and stays
+    -- as clicked until the auction house closes (Tyler, 2026-10-17, FB-018: no setting for it).
+    -- 0.9.2 (Marcus): it starts on; matching the lowest is the click
+    post.set_undercut_mode(true)
     query_owned_auctions()
     query_bids()
     -- 0.9 (FB-032, Chawitsch): optional automatic Full scan when the auction house opens.

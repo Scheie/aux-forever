@@ -842,14 +842,22 @@ end
 -- auxForever: by default aux matches the cheapest price, on the belief that the newest listing at a
 -- price sells first (Unknown on Forever, experiment E6 in docs/forever-auction-house.md). Undercut
 -- mode (the goblin toggle) goes one step below it, like aux on Classic.
+-- 0.9.2 (Marcus): a suggested price of whole gold goes one step below it (12g becomes 11g 99s
+-- 99c); matching your own listing keeps its price.
 function M.undercut(record, stack_size, bid)
-    if record.historical_value or record.other_ending or record.own or not aux.account_data.post_undercut then
+    if record.own then
         return record.unit_price
-    else
-        -- one step below: 1 copper (1 silver only where copper values are not supported)
-        local step = price_step()
-        return max(step, round_price(record.unit_price) - step)
     end
+    local step = price_step()
+    local price = round_price(record.unit_price)
+    if not (record.historical_value or record.other_ending) and aux.account_data.post_undercut then
+        -- one step below: 1 copper (1 silver only where copper values are not supported)
+        price = max(step, price - step)
+    end
+    if price >= 10000 and price % 10000 == 0 then
+        price = price - step
+    end
+    return price
 end
 
 function quantity_update(maximize_count)

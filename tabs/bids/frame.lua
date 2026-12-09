@@ -32,9 +32,9 @@ listing:SetHandler('OnClick', function(row, button)
 			end
 		end
 	elseif button == 'RightButton' then
-		local item_id = row.record.item_id
+		local record = row.record
 		aux.set_tab(1)
-		search_tab.search_item(item_id)
+		search_tab.search_item(record.item_id, record.name)
 	end
 end)
 
