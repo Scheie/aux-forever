@@ -124,7 +124,14 @@ do
     -- new thread already ran up to its first pause when it was made; it goes on next frame.
     local running = {}
 
-    CreateFrame'Frame':SetScript('OnUpdate', function()
+    -- 0.9.2 (Marcus: deals only appeared with WoW in front): in the background the game draws few
+    -- frames a second (its Background FPS setting), and 8 ms per frame left a Sniper round several
+    -- times slower. A thread now gets half of the time since the last frame, at least SLICE_MS and
+    -- at most SLICE_MAX_MS, so it does about as much per second at 10 frames as at 60.
+    local slice_ms
+
+    CreateFrame'Frame':SetScript('OnUpdate', function(_, elapsed)
+        slice_ms = min(SLICE_MAX_MS, max(SLICE_MS, (elapsed or 0) * 1000 * .5))
         local n = 0
         for thread_id in pairs(threads) do
             n = n + 1
@@ -171,13 +178,14 @@ do
     -- milliseconds of one frame a thread may use before it pauses (a start value: 60 frames a
     -- second leave about 16 for everything)
     M.SLICE_MS = 8
+    M.SLICE_MAX_MS = 50
 
     -- whether a loop at its i-th item should pause now: when the thread's share of this frame is
     -- used up (looked at every 10 items), or every `every` items when the game has no clock
     function M.coro_due(i, every)
         local clock = debugprofilestop
         if clock and slice_start then
-            return i % 10 == 0 and clock() - slice_start >= SLICE_MS
+            return i % 10 == 0 and clock() - slice_start >= (slice_ms or SLICE_MS)
         end
         return i % every == 0
     end
