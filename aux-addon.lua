@@ -338,7 +338,7 @@ function event.AUX_LOADED()
         sniper_watch = false,
         sniper_early = false,
         sniper_quick = false,
-        sniper_bids = false, -- 0.9.2: bid deals (/aux sniper bids)
+        sniper_bids = true, -- 0.9.2: bid deals (/aux sniper bids)
         replicate_time = 0,
         window = {},
         background_opacity = 1,
@@ -358,6 +358,11 @@ function event.AUX_LOADED()
         account_data.sniper_watch = false
         account_data.sniper_early = false
         account_data.sniper_speed_reset = true
+    end
+    -- 0.9.2 (Marcus): bid deals are on by default; the build that added them saved them off
+    if not account_data.sniper_bids_on then
+        account_data.sniper_bids = true
+        account_data.sniper_bids_on = true
     end
     do
         local key = format('%s|%s', realm_name(), UnitName'player')
