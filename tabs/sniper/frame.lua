@@ -72,7 +72,10 @@ M.columns = {
         align = 'CENTER',
         fill = function(cell, record)
             if record.deal_gone then
-                cell.text:SetText(aux.color.label.disabled(record.deal_bought and 'bought' or 'gone'))
+                cell.text:SetText(aux.color.label.disabled(record.deal_bought and 'bought' or record.deal_bid_placed and 'bid placed' or 'gone'))
+            elseif record.deal_bid then
+                -- 0.9.2: a bid deal says so, with its time left instead of when it was found
+                cell.text:SetText(aux.color.gold('bid ' .. info.time_left_label(record.duration or 2)))
             elseif time() - record.deal_found < 10 then
                 cell.text:SetText(aux.color.green(ago(record.deal_found)))
             else
@@ -121,10 +124,10 @@ M.columns = {
         width = .12,
         align = 'RIGHT',
         fill = function(cell, record)
-            cell.text:SetText(price_text(record, ceil(record.unit_buyout_price)))
+            cell.text:SetText(price_text(record, deal_price(record)))
         end,
         cmp = function(a, b, desc)
-            return sort_util.compare(a.unit_buyout_price, b.unit_buyout_price, desc)
+            return sort_util.compare(deal_price(a), deal_price(b), desc)
         end,
     },
     {

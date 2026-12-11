@@ -72,13 +72,13 @@ function SlashCmdList.AUX(command)
         else
             scan.measure_key_search()
         end
-    elseif arguments[1] == 'sniper' and (arguments[2] == 'watch' or arguments[2] == 'early' or arguments[2] == 'quick') then
+    elseif arguments[1] == 'sniper' and (arguments[2] == 'watch' or arguments[2] == 'early' or arguments[2] == 'quick' or arguments[2] == 'bids') then
         -- 0.9.2: the Sniper's speed-ups (tabs/sniper/core.lua: watch list, early checks, unchecked
         -- trade goods); a change applies from the next round, judged afresh
         local field = 'sniper_' .. arguments[2]
         aux.account_data[field] = not aux.account_data[field]
         require('aux.tabs.sniper').settings_changed()
-        local names = {watch = 'watch list', early = 'early checks', quick = 'unchecked trade goods'}
+        local names = {watch = 'watch list', early = 'early checks', quick = 'unchecked trade goods', bids = 'bid deals'}
         aux.print('sniper ' .. names[arguments[2]] .. ' ' .. status(aux.account_data[field]))
     elseif arguments[1] == 'debug' and arguments[2] == 'sniper' then
         for _, line in ipairs(require('aux.tabs.sniper').debug_report()) do
@@ -271,6 +271,7 @@ function SlashCmdList.AUX(command)
         aux.print('- sniper watch [' .. status(aux.account_data.sniper_watch) .. '] (between full rounds, only items that can be a deal)')
         aux.print('- sniper early [' .. status(aux.account_data.sniper_early) .. '] (check deals while the item list arrives)')
         aux.print('- sniper quick [' .. status(aux.account_data.sniper_quick) .. '] (list trade good deals unchecked, read on click)')
+        aux.print('- sniper bids [' .. status(aux.account_data.sniper_bids) .. '] (also list bids that are a deal, ending within 2 hours)')
         aux.print('- opacity [' .. aux.color.blue(floor(aux.account_data.background_opacity * 100 + .5) .. '%') .. ']')
 		aux.print('- tooltip value [' .. status(tooltip_settings.value) .. ']')
 		aux.print('- tooltip percent [' .. status(tooltip_settings.usually) .. ']')

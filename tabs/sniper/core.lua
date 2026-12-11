@@ -39,6 +39,11 @@ last_count, last_seconds = nil, nil
 deals = {} -- one record per item: the cheapest checked auction, with deal_* fields
 
 local known = {} -- item key text -> the lowest price already judged
+-- 0.9.2 (bid deals): item key text -> GetTime() when an item whose bid would be a deal, but with
+-- too much time left, is opened again (its list price may never change while its time runs down)
+local bid_recheck = {}
+BID_MAX_DURATION = 2 -- time left bands a bid deal may have: 1 Short (under 30m), 2 Medium (30m-2h)
+BID_RECHECK = 15 * 60
 -- 0.8.2 (FB-036): item key text -> {market, at}: today's market as last read (market_now), so the
 -- next rounds do not open an item again and again while its price only moves along a flat market
 local markets = {}
@@ -234,6 +239,7 @@ function M.debug_report()
         watch_size(), stats.watch_rounds, stats.rounds, FULL_ROUND_EVERY,
         onoff(aux.account_data.sniper_early, early_off and 'off this visit (list lost)' or nil),
         onoff(aux.account_data.sniper_quick)))
+    add(format('Bid deals (Short or Medium time left): %s.', onoff(aux.account_data.sniper_bids)))
     add('Turned down on the item list:')
     for reason, n in pairs(stats.reasons) do
         add(format('  %s: %d', reason, n))
@@ -384,7 +390,46 @@ function M.judge_record(record, market)
     end
     local percent, min_profit = settings()
     -- a deal already found is judged again (shown_deals) with the market it was found with
-    return judge(ceil(record.unit_buyout_price), usual, vendor, days, percent, min_profit, market or record.deal_market)
+    return judge(deal_price(record), usual, vendor, days, percent, min_profit, market or record.deal_market)
+end
+
+-- 0.9.2 (bid deals): what one of a deal costs, its next bid for a bid deal, else its buyout
+function M.deal_price(record)
+    if record.deal_bid then
+        return ceil(record.unit_bid_price)
+    end
+    return ceil(record.unit_buyout_price)
+end
+
+-- 0.9.2 (bid deals, /aux sniper bids): an auction of an opened item whose next bid is a deal. Only
+-- auctions ending soon (Short or Medium time left) count: a cheap bid with a day left is outbid long
+-- before it ends, and holds the gold meanwhile. Not for trade goods (no bids), the player's own
+-- auctions, or one the player is already the high bidder on. The list's lowest price of an item
+-- includes bids, so these come from items the round opens anyway: no extra requests. Returns the
+-- cheapest such auction with judge's reason, profit and percent; and whether one would be a deal
+-- if it had less time left (the item is opened again later, BID_RECHECK).
+local function bid_deal(records, market, validator)
+    if not aux.account_data.sniper_bids then
+        return
+    end
+    local best, reason, profit, pct, later
+    for _, record in ipairs(records) do
+        if not record.own and not record.high_bidder and not record.commodity and (record.auction_count or 1) == 1 and (record.bid_price or 0) > 0
+            and (record.buyout_price == 0 or record.bid_price < record.buyout_price)
+            and (not validator or validator(record)) then
+            record.deal_bid = true
+            local r, p, c = judge_record(record, market)
+            record.deal_bid = nil
+            if r then
+                if (record.duration or 9) > BID_MAX_DURATION then
+                    later = true
+                elseif not best or record.unit_bid_price < best.unit_bid_price then
+                    best, reason, profit, pct = record, r, p, c
+                end
+            end
+        end
+    end
+    return best, reason, profit, pct, later
 end
 
 local function find_deal(key)
@@ -478,14 +523,30 @@ function check_item(item_key, key, price, other_keys, round_reads, validator, ro
         end
     end
     local old = find_deal(key)
+    local market = market_now(listed)
+    markets[key] = market and {market = market, at = GetTime()} or nil
+    local reason, profit, pct
+    if cheapest then
+        reason, profit, pct = judge_record(cheapest, market)
+    end
+    if not reason then
+        -- 0.9.2: no buyout deal; a bid ending soon may be one
+        local bid, bid_reason, bid_profit, bid_pct, later = bid_deal(records, market, validator)
+        bid_recheck[key] = later and not bid and GetTime() + BID_RECHECK or nil
+        if bid then
+            tally(stats.opened, 'deal (bid)')
+            bid.deal_bid = true
+            bid.deal_read_at = GetTime()
+            bid.deal_list_price = price
+            put_deal(bid, key, item_key, bid_reason, bid_profit, bid_pct, market, round_scope_id)
+            return
+        end
+    end
     if not cheapest then
         tally(stats.opened, 'no buyout from another player')
         set_gone(old)
         return
     end
-    local market = market_now(listed)
-    markets[key] = market and {market = market, at = GetTime()} or nil
-    local reason, profit, pct = judge_record(cheapest, market)
     if not reason then
         -- the list showed a bid, or the cheap one sold meanwhile
         local usual, vendor, days = item_facts(cheapest.price_key or cheapest.item_key, cheapest.item_id)
@@ -529,7 +590,7 @@ function put_deal(record, key, item_key, reason, profit, pct, market, round_scop
     record.deal_profit = profit
     record.deal_percent = pct
     record.deal_usual = usual and max(usual, vendor or 0) or nil
-    local same = old and not old.deal_gone and ceil(old.unit_buyout_price) == ceil(record.unit_buyout_price)
+    local same = old and not old.deal_gone and not old.deal_bid == not record.deal_bid and deal_price(old) == deal_price(record)
     record.deal_found = same and old.deal_found or time()
     -- a row kept in place while a deal is selected stays there with the new read (H-010, finding 3)
     record.row_pin = old and old.row_pin
@@ -1036,7 +1097,12 @@ function judge_results(results, seen, pending, build_watch, round_scope_id)
             end
             -- the selected deal is not opened while it can be bought, and not marked judged: the
             -- first round after it is let go opens it (H-010, finding 1)
-            if not aux.account_data.sniper_ignored[key] and known[key] ~= price and key ~= selected_live_key() then
+            -- 0.9.2: an item with a bid that was a deal but for its time left is opened again later
+            local recheck = bid_recheck[key] and GetTime() >= bid_recheck[key]
+            if recheck then
+                bid_recheck[key] = nil
+            end
+            if not aux.account_data.sniper_ignored[key] and (known[key] ~= price or recheck) and key ~= selected_live_key() then
                 -- 0.8: prices are kept per ending (info.price_key), the list's key is a version
                 price_key = price_key or info.item_key_price_key(result.itemKey)
                 local usual, vendor, days
@@ -1140,7 +1206,7 @@ local function mark_gone(seen, round_scope_id)
     for _, deal in ipairs(deals) do
         local price = seen[deal.deal_key]
         if price then
-            if price > ceil(deal.unit_buyout_price) then
+            if price > deal_price(deal) then
                 set_gone(deal)
             end
         elseif sees_all or not deal.deal_scope or deal.deal_scope == round_scope_id then
@@ -1301,6 +1367,7 @@ function M.settings_changed()
     reset_stats()
     aux.wipe(known)
     aux.wipe(markets)
+    aux.wipe(bid_recheck)
     -- 0.9.2: what is worth watching depends on the minimum profit
     forget_watch()
     update_deals()
@@ -1668,7 +1735,7 @@ local function refresh_deal(record)
         no_view = true,
         queries = {{item_keys = {item_key}}},
         on_auction = function(auction)
-            if not auction.own and auction.buyout_price > 0 then
+            if not auction.own and (auction.buyout_price > 0 or record.deal_bid) then
                 tinsert(fresh, auction)
             end
         end,
@@ -1696,6 +1763,31 @@ local function refresh_deal(record)
                         show_commodity_bar(record)
                     end
                     return
+                end
+            elseif record.deal_bid then
+                -- 0.9.2: a bid deal is that auction only, at its next bid now (someone may have bid)
+                for _, auction in ipairs(fresh) do
+                    if auction.auction_id == record.auction_id then
+                        for _, field in ipairs(PRICE_FIELDS) do
+                            record[field] = auction[field]
+                        end
+                        info.signatures(record)
+                        local reason, profit, pct = judge_record(record)
+                        if reason and not record.high_bidder then
+                            record.deal_reason, record.deal_profit, record.deal_percent = reason, profit, pct
+                            record.deal_read_at = GetTime()
+                            deals_changed = true
+                            if checked == record then
+                                show_item_bar(record)
+                            end
+                        else
+                            set_gone(record)
+                            if checked == record then
+                                buy_bar.show_note(record.name, record.high_bidder and 'You are the high bidder' or 'Outbid: no longer a deal', aux.color.red)
+                            end
+                        end
+                        return
+                    end
                 end
             else
                 -- the same auction, or another one at the shown price or lower (never more than shown)
@@ -1740,7 +1832,8 @@ local function refresh_deal(record)
             end
             set_gone(record)
             if checked == record then
-                buy_bar.show_note(record.name, record.deal_unchecked and 'Not a deal once its listings were read' or 'Sold before you could buy it', aux.color.red)
+                buy_bar.show_note(record.name, record.deal_unchecked and 'Not a deal once its listings were read'
+                    or record.deal_bid and 'The auction ended or was bought out' or 'Sold before you could buy it', aux.color.red)
             end
         end,
         on_abort = function()
@@ -1755,7 +1848,8 @@ local keep_bought_message
 
 function show_deal(record)
     if record.deal_gone then
-        buy_bar.show_note(record.name, record.deal_bought and 'Bought' or 'Gone: sold or relisted')
+        buy_bar.show_note(record.name, record.deal_bought and 'Bought' or record.deal_bid_placed and 'Bid placed: the Bids tab shows whether you win'
+            or record.deal_bid and 'Gone: outbid, ended or bought out' or 'Gone: sold or relisted')
     else
         refresh_deal(record)
     end
@@ -1838,6 +1932,8 @@ function show_item_bar(record)
             on_bid = function()
                 aux.place_bid(record.auction_id, record.bid_price, function()
                     known[record.deal_key] = nil
+                    -- 0.9.2: shown as "bid placed" (the Bids tab follows it from here)
+                    record.deal_bid_placed = true
                     set_gone(record)
                     update_deals()
                 end)

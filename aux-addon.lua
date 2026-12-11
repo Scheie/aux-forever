@@ -337,6 +337,7 @@ function event.AUX_LOADED()
         sniper_watch = false,
         sniper_early = false,
         sniper_quick = false,
+        sniper_bids = false, -- 0.9.2: bid deals (/aux sniper bids)
         replicate_time = 0,
         window = {},
         background_opacity = 1,
