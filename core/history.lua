@@ -634,3 +634,22 @@ function M.memory_counts()
 	for _ in pairs(today_min) do today_n = today_n + 1 end
 	return cached_n, today_n
 end
+
+-- 0.9.2 (Marcus): what you last paid for an item at the auction house (buyouts through aux's buy
+-- bar), per realm and faction, by price key: {price = copper each, at = time()}. A trade good bought
+-- across several prices keeps what one cost on average.
+function M.note_bought(item_key, unit_price)
+	if not (item_key and unit_price and unit_price > 0 and aux.faction_data) then
+		return
+	end
+	aux.faction_data.bought = aux.faction_data.bought or {}
+	aux.faction_data.bought[item_key] = {price = unit_price, at = time()}
+end
+
+-- copper each and when (time()), or nil when never bought
+function M.last_bought(item_key)
+	local entry = aux.faction_data and aux.faction_data.bought and aux.faction_data.bought[item_key]
+	if entry then
+		return entry.price, entry.at
+	end
+end

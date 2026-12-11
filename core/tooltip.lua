@@ -238,6 +238,17 @@ function extend_tooltip(tooltip, link, quantity, data)
         end
     end
 
+    -- 0.9.2 (Marcus): what you last paid for one at the auction house, and when
+    if settings.bought ~= false then
+        local paid, at = history.last_bought(item_key)
+        if paid then
+            local days = floor((time() - at) / (24 * 60 * 60))
+            local when = days <= 0 and 'today' or days == 1 and 'yesterday' or days .. ' days ago'
+            local price = settings.money_icons and GetCoinTextureString(paid * quantity) or money.to_string2(paid * quantity)
+            tooltip:AddLine('Last bought: ' .. price .. per .. '  ' .. aux.color.label.enabled(when), aux.color.tooltip.value())
+        end
+    end
+
     -- auxForever (0.8, FB-020): a Waylaid Crate lists its bundles and what each costs. Its tooltip
     -- is read once per item (kept by the crate code), so other items cost one table lookup. Its
     -- switch: "Waylaid Crates" in Settings, /aux tooltip crate (0.8.2.1 build 7, FB-041).

@@ -109,6 +109,7 @@ TOOLTIP_DEFAULTS = {
     merchant_sell = true,
     merchant_buy = false,
     daily = false,
+    bought = true, -- 0.9.2: Last bought (/aux tooltip bought)
     disenchant_value = false,
     disenchant_distribution = false,
     money_icons = false,

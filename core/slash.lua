@@ -212,6 +212,10 @@ function SlashCmdList.AUX(command)
         end
         aux.refresh_settings()
         aux.print('tooltip stack ' .. status(tooltip_settings.stack) .. (tooltip_settings.stack and ': full stack by default, hold Shift for 1 item' or ': 1 item by default, hold Shift for the stack'))
+    elseif arguments[1] == 'tooltip' and arguments[2] == 'bought' then
+	    tooltip_settings.bought = not tooltip_settings.bought
+        aux.refresh_settings()
+        aux.print('tooltip last bought ' .. status(tooltip_settings.bought))
     elseif arguments[1] == 'tooltip' and arguments[2] == 'daily' then
 	    tooltip_settings.daily = not tooltip_settings.daily
         aux.refresh_settings()
@@ -276,6 +280,7 @@ function SlashCmdList.AUX(command)
 		aux.print('- tooltip value [' .. status(tooltip_settings.value) .. ']')
 		aux.print('- tooltip percent [' .. status(tooltip_settings.usually) .. ']')
 		aux.print('- tooltip daily [' .. status(tooltip_settings.daily) .. ']')
+		aux.print('- tooltip bought [' .. status(tooltip_settings.bought) .. '] (what you last paid at the auction house)')
 		aux.print('- tooltip crate [' .. status(tooltip_settings.crate) .. ']')
 		aux.print('- tooltip stack [' .. status(tooltip_settings.stack) .. ']')
 		aux.print('- tooltip merchant buy [' .. status(tooltip_settings.merchant_buy) .. ']')
