@@ -40,6 +40,7 @@ function aux.event.PLAYER_LOGIN()
 	aux.faction_data.price_keys_since = aux.faction_data.price_keys_since or today()
 	price_keys_since = aux.faction_data.price_keys_since
 	aux.coro_thread(forget_old_prices)
+	listen_for_won_bids()
 end
 
 -- 0.8.2.1 (outside review 2026-11-10, R-10; Tyler, 2026-11-10: "Yes"): prices of items aux has not
@@ -644,6 +645,53 @@ function M.note_bought(item_key, unit_price)
 	end
 	aux.faction_data.bought = aux.faction_data.bought or {}
 	aux.faction_data.bought[item_key] = {price = unit_price, at = time()}
+end
+
+-- the price key a record of an auction is kept under
+local function record_key(record)
+	return record.price_key or require('aux.util.info').price_key(record.item_id, record.name)
+end
+
+-- 0.9.2: a buyout of an auction (record) for amount, through any of aux's buttons
+function M.note_buyout(record, amount)
+	note_bought(record_key(record), ceil(amount / max(1, record.count or 1)))
+end
+
+-- 0.9.2 (Marcus): won bids count as bought too. A bid placed is kept by the item's name (lower case)
+-- for BID_KEEP; when the game says "You won an auction for <name>", what the last bid on that name
+-- was becomes the Last bought price (the winner pays their bid). A win while you are offline is
+-- not seen.
+BID_KEEP = 3 * 24 * 60 * 60
+function M.note_bid(record, amount)
+	if not (record and record.name and aux.faction_data) then
+		return
+	end
+	local pending = aux.faction_data.bids_pending or {}
+	aux.faction_data.bids_pending = pending
+	local now = time()
+	for name, entry in pairs(pending) do
+		if now - entry.at > BID_KEEP then
+			pending[name] = nil
+		end
+	end
+	pending[strlower(record.name)] = {key = record_key(record), price = ceil(amount / max(1, record.count or 1)), at = now}
+end
+
+function listen_for_won_bids()
+	if not ERR_AUCTION_WON_S then
+		return
+	end
+	-- the game's sentence with its %s as the name
+	local pattern = '^' .. gsub(gsub(ERR_AUCTION_WON_S, '([%(%)%.%+%-%*%?%[%]%^%$])', '%%%1'), '%%s', '(.+)') .. '$'
+	aux.event_listener('CHAT_MSG_SYSTEM', function(message)
+		local name = type(message) == 'string' and strmatch(message, pattern)
+		local pending = name and aux.faction_data.bids_pending
+		local entry = pending and pending[strlower(name)]
+		if entry then
+			pending[strlower(name)] = nil
+			note_bought(entry.key, entry.price)
+		end
+	end)
 end
 
 -- copper each and when (time()), or nil when never bought

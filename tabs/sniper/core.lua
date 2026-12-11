@@ -1927,7 +1927,7 @@ function show_item_bar(record)
                     if error == 'timeout' then
                         buy_bar.show_message('No answer from the auction house yet', 'It may still go through: check your mail before buying again', aux.color.red)
                     end
-                end)
+                end, record)
             end,
             on_bid = function()
                 aux.place_bid(record.auction_id, record.bid_price, function()
@@ -1936,7 +1936,7 @@ function show_item_bar(record)
                     record.deal_bid_placed = true
                     set_gone(record)
                     update_deals()
-                end)
+                end, nil, record)
             end,
         }
 end

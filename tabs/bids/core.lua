@@ -52,7 +52,7 @@ function place_bid(buyout)
     end
     aux.place_bid(record.auction_id, amount, function()
         aux.query_bids()
-    end)
+    end, nil, record)
 end
 
 -- auxForever: the list follows the game's events; a slow refresh keeps time left current. aux used

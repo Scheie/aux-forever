@@ -464,7 +464,8 @@ do
 
 	-- Forever: bids and buyouts go through C_AuctionHouse.PlaceBid with the auction's ID.
 	-- Must be called from a click handler (hardware event).
-	function M.place_bid(auction_id, amount, on_success, on_failure)
+	-- record (0.9.2): the auction's record, for the tooltip's Last bought (a buyout, or a bid later won)
+	function M.place_bid(auction_id, amount, on_success, on_failure, record)
 		if locked or not auction_id then
             return
         end
@@ -515,6 +516,9 @@ do
 			if result == true then
 				-- 0.9: only real bids belong in bid_auction_ids; gear buyouts end immediately and
 				-- used to push active bids out of the 200-entry list.
+				if record then
+					if purchased then history.note_buyout(record, amount) else history.note_bid(record, amount) end
+				end
 				if not purchased then
 					tinsert(character_data.bid_auction_ids, auction_id)
 					while #character_data.bid_auction_ids > 200 do

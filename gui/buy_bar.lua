@@ -3,7 +3,6 @@ select(2, ...) 'aux.gui.buy_bar'
 local aux = require 'aux'
 local gui = require 'aux.gui'
 local money = require 'aux.util.money'
-local info = require 'aux.util.info'
 local history = require 'aux.core.history'
 
 -- The buy bar sits under the Search results and buys whatever is selected.
@@ -606,10 +605,8 @@ end
 
 -- buys the selected auction at the price on the button; the tab says when it went through
 local function buy_item()
-    local name, price, record = current.name, current.record.buyout_price, current.record
+    local name, price = current.name, current.record.buyout_price
     current.on_buy(function()
-        -- 0.9.2: the tooltip's Last bought line
-        history.note_bought(record.price_key or info.price_key(record.item_id, record.name), ceil(record.unit_buyout_price))
         bought_message('Bought 1 × ' .. name .. ' for ' .. money.to_string(price, true), 'On the way to your mailbox', name)
     end)
 end

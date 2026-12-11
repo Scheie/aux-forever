@@ -1272,7 +1272,7 @@ do
                 aux.place_bid(record.auction_id, record.buyout_price, function()
                     do (on_bought or pass)() end
                     sync_bucket(search, record)
-                end, failure(search, record))
+                end, failure(search, record), record)
             end,
             on_bid = function()
                 aux.place_bid(record.auction_id, record.bid_price, function()
@@ -1284,7 +1284,7 @@ do
                     else
                         remove_record(search, record)
                     end
-                end, failure(search, record))
+                end, failure(search, record), record)
             end,
         }
     end
