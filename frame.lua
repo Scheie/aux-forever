@@ -791,6 +791,19 @@ do
         hideOnEscape = true,
         preferredIndex = 3,
     }
+    -- 0.9.2 (Marcus): the Auctions tab's session (core/session.lua)
+    StaticPopupDialogs.AUX_RESET_SESSION_CONFIRM = {
+        text = 'Start a new session? What this character bought and sold since the last reset is forgotten.',
+        button1 = ACCEPT,
+        button2 = CANCEL,
+        OnAccept = function()
+            require('aux.core.session').reset()
+        end,
+        timeout = 0,
+        whileDead = true,
+        hideOnEscape = true,
+        preferredIndex = 3,
+    }
     StaticPopupDialogs.AUX_CLEAR_CACHE_CONFIRM = {
         text = 'Clear auxForever\'s saved item cache? Names rebuild automatically as you play.',
         button1 = ACCEPT,
@@ -866,6 +879,21 @@ do
         (show_popup or StaticPopup_Show)('AUX_CLEAR_POST_CONFIRM')
     end)
 
+    local reset_session_btn = gui.button(options_panel, gui.font_size.small)
+    gui.set_size(reset_session_btn, 104, 24)
+    reset_session_btn:SetPoint('RIGHT', clear_post_btn, 'LEFT', -8, 0)
+    reset_session_btn:SetText('Reset session')
+    reset_session_btn:SetScript('OnClick', function()
+        (show_popup or StaticPopup_Show)('AUX_RESET_SESSION_CONFIRM')
+    end)
+    reset_session_btn:SetScript('OnEnter', function(self)
+        GameTooltip:SetOwner(self, 'ANCHOR_TOP')
+        GameTooltip:AddLine('Reset session')
+        GameTooltip:AddLine("Starts a new session for the Auctions tab's gold earned this session (this character).", 1, 1, 1, true)
+        GameTooltip:Show()
+    end)
+    reset_session_btn:SetScript('OnLeave', function() GameTooltip:Hide() end)
+
     options_panel.OnRefresh = function() refresh() end
     options_panel:SetScript('OnShow', function() refresh() end)
 
@@ -873,6 +901,7 @@ do
     M.options_view = blizz_view
     M.options_clear_post_button = clear_post_btn
     M.options_clear_cache_button = clear_cache_btn
+    M.options_reset_session_button = reset_session_btn
 
     local settings_category_id
     function register_options_panel()
