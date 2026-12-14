@@ -303,12 +303,20 @@ function M.next_undercut()
     end
 end
 
+-- 0.9.2 (Marcus): with the gold of the auctions still for sale (listed) and of those sold, each at
+-- its buyout, or its bid when it has none
 function M.status_counts()
-    local counts = {total = 0}
+    local counts = {total = 0, listed_gold = 0, sold_gold = 0}
     for _, record in ipairs(listing.records or empty) do
         local status = auction_status(record)
         counts[status] = (counts[status] or 0) + 1
         counts.total = counts.total + 1
+        local price = (record.buyout_price or 0) > 0 and record.buyout_price or max(record.high_bid or 0, record.bid_price or 0)
+        if status == 'sold' then
+            counts.sold_gold = counts.sold_gold + price
+        elseif status ~= 'cancelled' and status ~= 'cancelling' then
+            counts.listed_gold = counts.listed_gold + price
+        end
     end
     return counts
 end

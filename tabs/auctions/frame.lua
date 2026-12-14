@@ -220,7 +220,12 @@ function M.summary_text(counts)
     if counts.total == 0 then
         return 'No auctions'
     end
-    return plural(counts.total, 'auction') .. (#parts > 0 and ': ' .. table.concat(parts, ', ') or '')
+    -- 0.9.2: the gold for sale, and sold (after the auction house's cut, what the mail brings)
+    local gold = '   For sale ' .. money.to_string(counts.listed_gold, true)
+    if counts.sold_gold > 0 then
+        gold = gold .. '   Sold ' .. money.to_string(floor(counts.sold_gold * (1 - aux.AUCTION_CUT)), true) .. aux.color.label.enabled(' after cut')
+    end
+    return plural(counts.total, 'auction') .. (#parts > 0 and ': ' .. table.concat(parts, ', ') or '') .. gold
 end
 
 local function selection_text(record)
