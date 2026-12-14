@@ -258,7 +258,9 @@ function M.check_prices()
 end
 
 -- 'sold', 'cancelled', 'cancelling', 'bid', 'no buyout', 'unchecked', 'undercut' (and by how much),
--- 'tied' (and how many other sellers) or 'lowest'; the cheapest other price as the third value
+-- or 'lowest'; the cheapest other price as the third value. 0.9.2 (Marcus): another seller at your
+-- price counts as undercut by 0 (how many others as the fourth value): the newest listing at a price
+-- sells first, so yours waits behind theirs. It was 'tied' and not counted as undercut.
 function M.auction_status(record)
     if record.sale_status == 1 then
         return 'sold'
@@ -279,7 +281,7 @@ function M.auction_status(record)
     if check.lowest and check.lowest < price then
         return 'undercut', price - check.lowest, check.lowest
     elseif check.at_price[price] then
-        return 'tied', check.at_price[price], check.lowest
+        return 'undercut', 0, check.lowest, check.at_price[price]
     end
     return 'lowest', nil, check.lowest
 end

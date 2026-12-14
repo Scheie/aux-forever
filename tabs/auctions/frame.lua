@@ -24,8 +24,10 @@ frame.listing:SetPoint('BOTTOMRIGHT', aux.frame.content, 'BOTTOMRIGHT', 0, 0)
 local STATUS_RANK = {undercut = 1, tied = 2, unchecked = 3, lowest = 4, bid = 5, ['no buyout'] = 6, cancelling = 7, cancelled = 7, sold = 8}
 
 local function status_text(record)
-    local status, amount, lowest = auction_status(record)
-    if status == 'undercut' then
+    local status, amount, lowest, others = auction_status(record)
+    if status == 'undercut' and amount == 0 then
+        return aux.color.red('Matched by ' .. others .. (others == 1 and ' other' or ' others'))
+    elseif status == 'undercut' then
         return aux.color.red('Undercut by ' .. money.to_string(amount, true, nil, nil, true))
     elseif status == 'tied' then
         return aux.color.orange('Tied with ' .. amount .. (amount == 1 and ' other' or ' others'))
@@ -328,7 +330,10 @@ end
 
 local function selection_text(record)
     local status, amount, lowest = auction_status(record)
-    if status == 'undercut' then
+    if status == 'undercut' and amount == 0 then
+        local cost = C_AuctionHouse.GetCancelCost(record.auction_id) or 0
+        return 'Others list it at your price, and the newest listing sells first. Cancelling costs ' .. money.to_string(cost, true) .. '; it comes back by mail, then post it again.'
+    elseif status == 'undercut' then
         local cost = C_AuctionHouse.GetCancelCost(record.auction_id) or 0
         return 'Someone lists it at ' .. money.to_string(lowest, true) .. '. Cancelling costs ' .. money.to_string(cost, true) .. '; it comes back by mail, then post it again.'
     elseif status == 'tied' then
