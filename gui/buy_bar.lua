@@ -365,6 +365,7 @@ local function request_quote()
         local bought, paid, on_success = current.quote_quantity, current.quote_total, current.on_success
         if bought and bought > 0 and paid then
             history.note_bought(current.item_id .. ':0', ceil(paid / bought))
+            require('aux.core.session').note_buy(current.item_id .. ':0', current.name, bought, paid)
         end
         kill_listeners()
         state = IDLE

@@ -655,6 +655,7 @@ end
 -- 0.9.2: a buyout of an auction (record) for amount, through any of aux's buttons
 function M.note_buyout(record, amount)
 	note_bought(record_key(record), ceil(amount / max(1, record.count or 1)))
+	require('aux.core.session').note_buy(record_key(record), record.name, record.count, amount)
 end
 
 -- 0.9.2 (Marcus): won bids count as bought too. A bid placed is kept by the item's name (lower case)
@@ -674,7 +675,8 @@ function M.note_bid(record, amount)
 			pending[name] = nil
 		end
 	end
-	pending[strlower(record.name)] = {key = record_key(record), price = ceil(amount / max(1, record.count or 1)), at = now}
+	pending[strlower(record.name)] = {key = record_key(record), price = ceil(amount / max(1, record.count or 1)), at = now,
+		name = record.name, units = record.count, amount = amount}
 end
 
 function listen_for_won_bids()
@@ -690,6 +692,8 @@ function listen_for_won_bids()
 		if entry then
 			pending[strlower(name)] = nil
 			note_bought(entry.key, entry.price)
+			-- 0.9.2: and the session's gold (core/session.lua)
+			require('aux.core.session').note_buy(entry.key, entry.name or name, entry.units, entry.amount or entry.price)
 		end
 	end)
 end

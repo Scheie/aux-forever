@@ -26,6 +26,7 @@ util\filter.lua
 util\completion.lua
 core\slash.lua
 core\scan.lua
+core\session.lua
 util\scan.lua
 core\tooltip.lua
 core\shortcut.lua

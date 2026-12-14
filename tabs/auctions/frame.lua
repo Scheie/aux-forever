@@ -7,6 +7,7 @@ local sort_util = require 'aux.util.sort'
 local gui = require 'aux.gui'
 local auction_listing = require 'aux.gui.auction_listing'
 local search_tab = require 'aux.tabs.search'
+local session = require 'aux.core.session'
 
 -- auxForever (0.4): the Auctions tab from the approved mockup: Check prices and a summary on the
 -- left, Cancel undercut on the right, each auction's price against the cheapest other seller.
@@ -195,11 +196,108 @@ do
     -- exported for the gamepad's Y (gamepad.lua)
     M.cancel_button = btn
 end
+-- 0.9.2 (Marcus): gold earned this session (core/session.lua), left of the credit line: hover for
+-- each item, Reset starts a new session (a second click within 3 seconds, so one slip loses nothing)
+do
+    local reset = gui.button(frame, gui.font_size.small)
+    gui.set_size(reset, 56, 22)
+    reset:SetPoint('RIGHT', aux.credit_label, 'LEFT', -16, 0)
+    reset:SetText('Reset')
+    local armed_until
+    reset:SetScript('OnClick', function(self)
+        if armed_until and GetTime() < armed_until then
+            armed_until = nil
+            session.reset()
+            self:SetText('Reset')
+            update_session()
+        else
+            armed_until = GetTime() + 3
+            self:SetText('Sure?')
+        end
+    end)
+    reset:SetScript('OnUpdate', function(self)
+        if armed_until and GetTime() >= armed_until then
+            armed_until = nil
+            self:SetText('Reset')
+        end
+    end)
+    reset:SetScript('OnEnter', function(self)
+        GameTooltip:SetOwner(self, 'ANCHOR_TOPLEFT')
+        GameTooltip:AddLine('Reset session')
+        GameTooltip:AddLine('Starts a new session from now. Click twice.', 1, 1, 1, true)
+        GameTooltip:Show()
+    end)
+    reset:SetScript('OnLeave', function() GameTooltip:Hide() end)
+
+    -- the line itself, with the per-item breakdown on hover
+    local hover = CreateFrame('Frame', nil, frame)
+    hover:SetPoint('RIGHT', reset, 'LEFT', -6, 0)
+    gui.set_size(hover, 40, 22)
+    hover:EnableMouse(true)
+    local label = gui.label(hover, gui.font_size.small)
+    label:SetPoint('RIGHT', 0, 0)
+    label:SetJustifyH('RIGHT')
+    session_label = label
+
+    local function coins(amount)
+        return money.to_string(amount, true)
+    end
+    local function signed(amount)
+        if amount < 0 then
+            return aux.color.red('-' .. money.to_string(-amount, true, nil, nil, true))
+        end
+        return aux.color.green('+' .. money.to_string(amount, true, nil, nil, true))
+    end
+
+    function M.update_session()
+        local summary = session.summary()
+        if not summary then
+            label:SetText('')
+            return
+        end
+        label:SetText('Session ' .. signed(summary.profit))
+        hover:SetWidth(max(40, label:GetStringWidth()))
+    end
+
+    hover:SetScript('OnEnter', function(self)
+        local summary = session.summary()
+        if not summary then return end
+        GameTooltip:SetOwner(self, 'ANCHOR_TOPLEFT')
+        GameTooltip:AddLine('This session')
+        GameTooltip:AddLine('Since ' .. date('%d %b %H:%M', summary.since), 1, 1, 1)
+        GameTooltip:AddDoubleLine('Bought ' .. summary.bought, coins(summary.cost), 1, 1, 1, 1, 1, 1)
+        GameTooltip:AddDoubleLine('Sold ' .. summary.sold .. ' (after cut)', coins(summary.net), 1, 1, 1, 1, 1, 1)
+        GameTooltip:AddDoubleLine('Profit on items sold', signed(summary.profit), 1, 1, 1)
+        if summary.items[1] then
+            GameTooltip:AddLine(' ')
+            local shown = 0
+            for _, item in ipairs(summary.items) do
+                shown = shown + 1
+                if shown > 20 then
+                    GameTooltip:AddLine((#summary.items - 20) .. ' more', .6, .6, .6)
+                    break
+                end
+                local parts = {}
+                if item.bought > 0 then tinsert(parts, 'bought ' .. item.bought .. ' for ' .. coins(item.cost)) end
+                if item.sold > 0 then tinsert(parts, 'sold ' .. item.sold .. ' for ' .. coins(item.net)) end
+                GameTooltip:AddDoubleLine(item.name, item.profit and signed(item.profit) or '', 1, 1, 1)
+                GameTooltip:AddLine('   ' .. table.concat(parts, ', '), .7, .7, .7)
+            end
+        else
+            GameTooltip:AddLine('Nothing bought or sold yet.', .6, .6, .6)
+        end
+        GameTooltip:AddLine(' ')
+        GameTooltip:AddLine('Profit counts units sold against what they cost this session, else their Last bought price. Sales are seen in your auction list and in auction house mail.', .6, .6, .6, true)
+        GameTooltip:Show()
+    end)
+    hover:SetScript('OnLeave', function() GameTooltip:Hide() end)
+    session_hover = hover
+end
 do
     -- what the selected auction's status means
     local label = gui.label(frame, gui.font_size.small)
     label:SetPoint('LEFT', cancel_button, 'RIGHT', 10, 0)
-    label:SetPoint('RIGHT', aux.frame.content, 'BOTTOMRIGHT', -200, 0)
+    label:SetPoint('RIGHT', session_hover, 'LEFT', -12, 0)
     label:SetJustifyH('LEFT')
     gui.text_color(label, aux.color.label.enabled)
     selection_label = label
@@ -265,6 +363,7 @@ do
     function M.update_controls()
         local counts = status_counts()
         set(summary_label, 'summary', summary_text(counts))
+        update_session()
         local checked
         if checking then
             checked = checking.total and format('Checking prices, item %d of %d...', checking.done, checking.total)
