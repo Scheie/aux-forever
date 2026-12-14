@@ -739,6 +739,25 @@ do
     title:SetText('SETTINGS')
     gui.text_color(title, color.accent.background)
 
+    -- 0.9.2 (Marcus): Reset session on the title row, as in the Options panel (its dialog is made below)
+    local reset_session = gui.button(popup, gui.font_size.small)
+    gui.set_size(reset_session, 104, 20)
+    reset_session:SetPoint('TOPRIGHT', -PAD, -8)
+    reset_session:SetText('Reset session')
+    reset_session:SetScript('OnClick', function()
+        -- closed first, so the confirmation is not hidden behind it
+        popup:Hide();
+        (show_popup or StaticPopup_Show)('AUX_RESET_SESSION_CONFIRM')
+    end)
+    reset_session:SetScript('OnEnter', function(self)
+        GameTooltip:SetOwner(self, 'ANCHOR_LEFT')
+        GameTooltip:AddLine('Reset session')
+        GameTooltip:AddLine("Starts a new session for the Auctions tab's gold earned this session (this character).", 1, 1, 1, true)
+        GameTooltip:Show()
+    end)
+    reset_session:SetScript('OnLeave', function() GameTooltip:Hide() end)
+    M.reset_session_button = reset_session
+
     local divider = popup:CreateTexture(nil, 'ARTWORK')
     divider:SetWidth(1)
     divider:SetPoint('TOPLEFT', WIDTH / 2, -34)
