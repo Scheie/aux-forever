@@ -575,6 +575,13 @@ end
 -- a deal found (record: its cheapest auction, or for an unchecked trade good its list row) goes into
 -- the table in place of the item's old one, with a sound when it is new or its price changed
 function put_deal(record, key, item_key, reason, profit, pct, market, round_scope_id)
+    -- 0.9.2 (Marcus): the item list's check on ignored words needs the item's name, which the game
+    -- may not have loaded yet (then it let the item through); the deal read has it, so it is
+    -- checked again here
+    if aux.account_data.sniper_ignored_words[1] and ignored_word(record.name) then
+        tally(stats.reasons, 'ignored')
+        return
+    end
     local old = find_deal(key)
     -- the usual price is only shown when it rests on enough history to be trusted
     local usual, vendor, days = item_facts(record.price_key or record.item_key, record.item_id)
@@ -877,12 +884,19 @@ function M.set_quality(q)
     scope_changed()
 end
 
+-- 0.9.2 (Marcus): names and ignored words are compared in lower case with every kind of apostrophe
+-- as ' (a curly one typed or pasted did not match the game's straight one, or the other way round)
+local function fold(text)
+    return (gsub(gsub(strlower(text), '\226\128[\152\153]', "'"), '`', "'"))
+end
+
 -- 0.9.1: the ignored word an item's name holds, if any
-local function ignored_word(name)
+function ignored_word(name)
     if not name then return end
-    local lower = strlower(name)
+    local lower = fold(name)
     for _, word in ipairs(aux.account_data.sniper_ignored_words) do
-        if strfind(lower, word, 1, true) then
+        -- (words saved before 0.9.2 may hold a curly apostrophe)
+        if strfind(lower, fold(word), 1, true) then
             return word
         end
     end
@@ -1421,7 +1435,7 @@ end
 -- 0.9.1: ignores every item whose name holds the text ("of the hierophant", any case); the deals
 -- already found that it covers go. Returns the word, or nil for one too short or already there.
 function M.ignore_word(text)
-    local word = strlower(strtrim(text or ''))
+    local word = fold(strtrim(text or ''))
     if strlen(word) < 3 then return end
     for _, known_word in ipairs(aux.account_data.sniper_ignored_words) do
         if known_word == word then return end
@@ -1429,7 +1443,7 @@ function M.ignore_word(text)
     tinsert(aux.account_data.sniper_ignored_words, word)
     sort(aux.account_data.sniper_ignored_words)
     for i = #deals, 1, -1 do
-        if deals[i].name and strfind(strlower(deals[i].name), word, 1, true) then
+        if deals[i].name and strfind(fold(deals[i].name), word, 1, true) then
             tremove(deals, i)
         end
     end
