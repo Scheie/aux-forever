@@ -12,6 +12,7 @@ local tab = aux.tab 'Auctions'
 function aux.event.AUX_LOADED()
     aux.event_listener('OWNED_AUCTIONS_UPDATED', function()
         refresh = true
+        list_ready = true
     end)
     -- 0.7.1 (FB-016): a cancel counts once the auction house confirms it
     aux.event_listener('AUCTION_CANCELED', function(auction_id)
@@ -38,6 +39,12 @@ function tab.OPEN()
     refresh = true
     -- prices are checked once the list is in, unless a check is recent
     auto_check = true
+    -- 0.9.2 (Marcus): "in" means the auction house has answered this tab's request and every
+    -- auction's item has loaded. The check used to start on the first frame, from the list the
+    -- game still had (or the part of it whose items had loaded), so it missed auctions that only
+    -- Check prices later found.
+    list_ready = false
+    opened_at = GetTime()
 end
 
 function tab.CLOSE()
@@ -45,6 +52,7 @@ function tab.CLOSE()
     frame:Hide()
 end
 
+-- how many of your auctions are not in the list yet (their item has not loaded)
 function M.scan_auctions()
     local auctions, present = {}, {}
     for _, auction in scan.owner_auctions() do
@@ -63,6 +71,7 @@ function M.scan_auctions()
         end
     end
     listing:SetDatabase(auctions)
+    return max(0, C_AuctionHouse.GetNumOwnedAuctions() - #auctions)
 end
 
 -- auxForever (0.4): undercut check. Each item you sell is read once (about half a second per
@@ -71,6 +80,7 @@ end
 -- price. Another seller at your price ("tied") is shown, but only a lower price counts as undercut
 -- (aux matches the lowest price by default; who sells first at one price is E6, Unknown).
 CHECK_AGAIN = 120 -- seconds before opening the tab checks again by itself
+LIST_WAIT = 5 -- seconds the check waits for the list to come in before it checks what is there
 
 checks = {} -- item key text -> {lowest = cheapest other seller per item, at_price = {[price] = other sellers}}
 checking = nil -- {done, total} while a check runs
@@ -381,9 +391,14 @@ function on_update()
     if refresh or GetTime() >= (next_refresh or 0) then
         refresh = false
         next_refresh = GetTime() + REFRESH_SECONDS
-        scan_auctions()
+        local missing = scan_auctions()
+        if missing > 0 then
+            -- items still loading: read the list again soon
+            next_refresh = GetTime() + .5
+        end
+        local ready = list_ready and missing == 0 or GetTime() - (opened_at or 0) >= LIST_WAIT
         -- 0.8.2 (FB-037): the check waits while a Full scan runs (it would stop it)
-        if auto_check and not scan.is_full_scan() then
+        if auto_check and ready and not scan.is_full_scan() then
             auto_check = false
             -- like the Sniper, the tab in front gets the requests: a search left running elsewhere
             -- stops. A recent check is reused unless an auction (newly posted) was never checked.
