@@ -954,6 +954,8 @@ WATCH_COLD_BATCHES = 2
 local watch = {} -- item key text -> item key
 local watch_value = {} -- item key text -> what one is worth at most (copper), for the order
 local watch_hits = {} -- item key text -> how often it looked like a deal this session
+-- 0.9.2 build 6 (Marcus): item key text -> its names, folded ({full, base}), for the priority list
+local watch_names = {}
 local watch_count = 0
 local watch_scope -- the scope id the watch list is for
 local last_full_at -- GetTime() of the last full round that got the whole list
@@ -969,6 +971,7 @@ end
 function forget_watch()
     aux.wipe(watch)
     aux.wipe(watch_value)
+    aux.wipe(watch_names)
     watch_count = 0
     watch_scope = nil
     last_full_at = nil
@@ -998,6 +1001,68 @@ local function watching_on()
     return aux.account_data.sniper_watch and not watch_off and C_AuctionHouse.SearchForItemKeys ~= nil
 end
 
+-- 0.9.2 build 6 (Marcus): the priority list, items flipped with the most profit, asked about in the
+-- first batch of every watch round after the live deals. Held by name in lower case: a gear name
+-- without its ending ("ritual belt") holds every ending, one with it only that one.
+function priority_item(key, item_key)
+    local names = watch_names[key]
+    if not names then
+        local full, base = list_name(item_key), (GetItemInfo(item_key.itemID))
+        if not (full or base) then
+            return false -- not loaded yet: asked again next round
+        end
+        names = {full and fold(full), base and fold(base)}
+        watch_names[key] = names
+    end
+    local priority = aux.account_data.sniper_priority
+    return names[1] and priority[names[1]] or names[2] and priority[names[2]] or false
+end
+
+-- adds the names in text (item links, or names separated by ;); returns the names added
+function M.priority_add(text)
+    local added = {}
+    local function add(name)
+        name = strtrim(name or '')
+        if strlen(name) > 0 and not aux.account_data.sniper_priority[fold(name)] then
+            aux.account_data.sniper_priority[fold(name)] = name
+            tinsert(added, name)
+        end
+    end
+    local links = false
+    for name in gmatch(text or '', '|h%[(.-)%]|h') do
+        links = true
+        add(name)
+    end
+    if not links then
+        for name in gmatch((text or '') .. ';', '([^;]*);') do
+            add(name)
+        end
+    end
+    return added
+end
+
+function M.priority_remove(text)
+    local name = strmatch(text or '', '|h%[(.-)%]|h') or strtrim(text or '')
+    local key = fold(name)
+    local had = aux.account_data.sniper_priority[key]
+    aux.account_data.sniper_priority[key] = nil
+    return had
+end
+
+function M.priority_clear()
+    aux.wipe(aux.account_data.sniper_priority)
+end
+
+-- the names, sorted
+function M.priority_list()
+    local names = {}
+    for _, name in pairs(aux.account_data.sniper_priority) do
+        tinsert(names, name)
+    end
+    sort(names, function(a, b) return strlower(a) < strlower(b) end)
+    return names
+end
+
 -- whether this round can be a watch round (queries: the scope's, as scope_queries gives them)
 local function watch_round(queries, round_scope_id)
     return watching_on() and #queries == 1 and not queries[1].validator and watch_scope == round_scope_id
@@ -1020,18 +1085,23 @@ local function watch_queries()
         tinsert(group, item_key)
         group.score = max(group.score, score)
     end
-    -- the order: live deals, then items that looked like a deal this session, then by worth
+    -- the order: live deals, then the priority list (/aux sniper priority), then items that looked
+    -- like a deal this session, then by worth
     local TIER = 1e13
     local live = {}
     for _, deal in ipairs(deals) do
         if not deal.deal_gone and deal.deal_item_key and not live[deal.deal_key] then
             live[deal.deal_key] = true
-            add(deal.deal_key, deal.deal_item_key, 2 * TIER)
+            add(deal.deal_key, deal.deal_item_key, 3 * TIER)
         end
     end
+    local priority = aux.account_data.sniper_priority
+    local any_priority = next(priority) ~= nil
     for key, item_key in pairs(watch) do
         if not live[key] then
-            add(key, item_key, ((watch_hits[key] or 0) > 0 and TIER or 0) + min(watch_value[key] or 0, TIER - 1))
+            local tier = any_priority and priority_item(key, item_key) and 2 * TIER
+                or (watch_hits[key] or 0) > 0 and TIER or 0
+            add(key, item_key, tier + min(watch_value[key] or 0, TIER - 1))
         end
     end
     sort(groups, function(a, b) return a.score > b.score end)
@@ -1044,7 +1114,7 @@ local function watch_queries()
         for _, item_key in ipairs(group) do
             tinsert(batch, item_key)
         end
-        if group.score >= 2 * TIER then
+        if group.score >= 3 * TIER then
             batches[#batches].live = true
         end
     end

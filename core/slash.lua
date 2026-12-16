@@ -80,6 +80,26 @@ function SlashCmdList.AUX(command)
         require('aux.tabs.sniper').settings_changed()
         local names = {watch = 'watch list', early = 'early checks', quick = 'unchecked trade goods', bids = 'bid deals'}
         aux.print('sniper ' .. names[arguments[2]] .. ' ' .. status(aux.account_data[field]))
+    elseif arguments[1] == 'sniper' and arguments[2] == 'priority' then
+        -- 0.9.2 build 6: /aux sniper priority [add <links or names; separated>|remove <name>|clear]
+        local sniper = require('aux.tabs.sniper')
+        local action, rest = strmatch(command, '^%s*sniper%s+priority%s+(%a+)%s*(.-)%s*$')
+        action = action and strlower(action)
+        if action == 'add' then
+            local added = sniper.priority_add(rest)
+            aux.print(#added > 0 and ('Sniper priority: added ' .. table.concat(added, ', ') .. '.') or 'Sniper priority: nothing new to add.')
+        elseif action == 'remove' then
+            aux.print(sniper.priority_remove(rest) and ('Sniper priority: removed ' .. rest .. '.') or ('Sniper priority: ' .. rest .. ' is not on the list.'))
+        elseif action == 'clear' then
+            sniper.priority_clear()
+            aux.print('Sniper priority: the list is empty.')
+        else
+            local names = sniper.priority_list()
+            aux.print(format('Sniper priority (%d): %s', #names, #names > 0 and table.concat(names, ', ') or 'none. Add with /aux sniper priority add <item links or names; separated by ;>'))
+            if not aux.account_data.sniper_watch then
+                aux.print('It is used by the watch list, which is off: /aux sniper watch')
+            end
+        end
     elseif arguments[1] == 'debug' and arguments[2] == 'sniper' then
         for _, line in ipairs(require('aux.tabs.sniper').debug_report()) do
             aux.print(line)
@@ -276,6 +296,7 @@ function SlashCmdList.AUX(command)
         aux.print('- sniper early [' .. status(aux.account_data.sniper_early) .. '] (check deals while the item list arrives)')
         aux.print('- sniper quick [' .. status(aux.account_data.sniper_quick) .. '] (list trade good deals unchecked, read on click)')
         aux.print('- sniper bids [' .. status(aux.account_data.sniper_bids) .. '] (also list bids that are a deal, ending within 2 hours)')
+        aux.print('- sniper priority [' .. aux.color.blue(#require('aux.tabs.sniper').priority_list() .. ' items') .. '] (add, remove, clear: asked about first by the watch list)')
         aux.print('- opacity [' .. aux.color.blue(floor(aux.account_data.background_opacity * 100 + .5) .. '%') .. ']')
 		aux.print('- tooltip value [' .. status(tooltip_settings.value) .. ']')
 		aux.print('- tooltip percent [' .. status(tooltip_settings.usually) .. ']')

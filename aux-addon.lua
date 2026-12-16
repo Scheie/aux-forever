@@ -339,6 +339,9 @@ function event.AUX_LOADED()
         sniper_early = false,
         sniper_quick = false,
         sniper_bids = true, -- 0.9.2: bid deals (/aux sniper bids)
+        -- 0.9.2 build 6: items asked about first in watch rounds, lower-case name -> name as given
+        -- (/aux sniper priority)
+        sniper_priority = {},
         replicate_time = 0,
         window = {},
         background_opacity = 1,
