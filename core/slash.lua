@@ -80,6 +80,13 @@ function SlashCmdList.AUX(command)
         require('aux.tabs.sniper').settings_changed()
         local names = {watch = 'watch list', early = 'early checks', quick = 'unchecked trade goods', bids = 'bid deals'}
         aux.print('sniper ' .. names[arguments[2]] .. ' ' .. status(aux.account_data[field]))
+    elseif arguments[1] == 'fullscan' and arguments[2] == 'early' then
+        -- 0.9.2: a Full scan before the 15 minutes are up, to test whether Forever's server allows it
+        if not info.auction_house_open() then
+            aux.print('Open the auction house first.')
+        else
+            aux.start_full_scan(false, true)
+        end
     elseif arguments[1] == 'sniper' and arguments[2] == 'priority' then
         -- 0.9.2 build 6: /aux sniper priority [add <links or names; separated>|remove <name>|clear]
         local sniper = require('aux.tabs.sniper')
@@ -313,6 +320,7 @@ function SlashCmdList.AUX(command)
 		aux.print('- debug [' .. status(aux.account_data.debug_timing) .. '] (search timing log)')
 		aux.print('- debug list (times the item list of the whole auction house)')
 		aux.print('- debug sniper (why the Sniper turned items down)')
+		aux.print('- fullscan early (test: a Full scan before the 15 minutes are up)')
 		aux.print('- debug keys (tries the one-request price check with your auctions)')
 		aux.print('- memory (how much memory aux uses)')
 		aux.print('- price <item> (what aux has recorded for an item)')

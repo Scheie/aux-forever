@@ -314,12 +314,16 @@ do
     -- this; if clicked while on cooldown, it says when the next one is allowed instead of silently
     -- doing nothing.
     M.full_scan_button = btn
-    function M.start_full_scan(auto)
+    -- early: /aux fullscan early, a test of whether the server allows one before the 15 minutes
+    function M.start_full_scan(auto, early)
         if scan.is_full_scan() or (auto and scan.is_scanning()) then
             return
         end
         local seconds = seconds_until_scan()
-        if seconds > 0 then
+        if early then
+            print(seconds > 0 and format('Early Full scan: trying %d:%02d before the 15 minutes are up. It waits up to %d minutes for an answer; any search stops it.', floor(seconds / 60), seconds % 60, scan.REPLICATE_WAIT / 60)
+                or 'Early Full scan: the 15 minutes are up already, so this is a normal Full scan.')
+        elseif seconds > 0 then
             if not auto then
                 print(format('Full scan is available again in %d:%02d. The game allows one every 15 minutes.', floor(seconds / 60), seconds % 60))
             end
@@ -331,6 +335,7 @@ do
             priority = auto and scan.PRIORITY_BACKGROUND or scan.PRIORITY_USER,
             queries = {{blizzard_query = {}}},
             get_all = true,
+            early = early and seconds > 0 or nil,
             on_scan_start = function()
                 status_bar:update_status(0, 0)
                 -- auxForever (0.5): the server takes several seconds before the list arrives; say

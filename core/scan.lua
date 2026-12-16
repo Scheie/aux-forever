@@ -932,6 +932,9 @@ function replicate()
     -- 0.8.2: what the Full scan's parts took, for its closing line (FB-027: measure before guessing)
     local result = {full = {}}
     state.result = result
+    -- 0.9.2 (Marcus): /aux fullscan early tries before the 15 minutes are up, to see if Forever's
+    -- server allows it. A try it does not answer leaves the time of the last real one as it was.
+    local early, last_time = state.params.early, aux.account_data.replicate_time
     C_AuctionHouse.ReplicateItems()
     aux.account_data.replicate_time = time()
     -- the seconds waited so far, once a second, so a long wait does not look stuck
@@ -943,6 +946,15 @@ function replicate()
             do (state.params.on_wait or pass)(second) end
         end
     end)
+    if early then
+        local since = time() - (last_time or 0)
+        aux.print(format('Early Full scan: the auction house %s, %d:%02d after the previous Full scan.',
+            answered and format('answered in %d seconds', GetTime() - t_request) or 'did not answer',
+            floor(since / 60), since % 60))
+        if not answered then
+            aux.account_data.replicate_time = last_time
+        end
+    end
     if not answered then
         result.full.failed = true
         aux.print(format('Full scan: the auction house did not answer within %d minutes, so nothing was recorded. It may be busy, or a Full scan ran recently (a Full scan by another addon counts too). The Full scan button lights up again 15 minutes after this try.', REPLICATE_WAIT / 60))
