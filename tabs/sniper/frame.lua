@@ -722,6 +722,7 @@ do
     local ITEM_ROWS = 12
     local SNOOZE_ROWS = 8
     local offset = 0 -- the first ignored item shown (mouse wheel)
+    local snooze_offset = 0 -- the first snoozed item shown (mouse wheel over that list)
 
     local btn = gui.button(frame, gui.font_size.small)
     btn:SetPoint('RIGHT', clear_button, 'LEFT', -5, 0)
@@ -868,10 +869,11 @@ do
             y = y - 6
             snoozed_title:ClearAllPoints()
             snoozed_title:SetPoint('TOPLEFT', 10, y)
-            snoozed_title:SetText(#snoozes > SNOOZE_ROWS and format('SNOOZED  %d of %d', SNOOZE_ROWS, #snoozes) or 'SNOOZED')
+            snooze_offset = max(0, min(snooze_offset, #snoozes - SNOOZE_ROWS))
+            snoozed_title:SetText(#snoozes > SNOOZE_ROWS and format('SNOOZED  %d-%d of %d (scroll)', snooze_offset + 1, snooze_offset + SNOOZE_ROWS, #snoozes) or 'SNOOZED')
             snoozed_title:Show()
             y = y - 16
-            for i = 1, min(#snoozes, SNOOZE_ROWS) do
+            for i = snooze_offset + 1, min(#snoozes, snooze_offset + SNOOZE_ROWS) do
                 local item = snoozes[i]
                 n = n + 1
                 local r = row(n)
@@ -911,8 +913,15 @@ do
     add_button:SetScript('OnLeave', function() GameTooltip:Hide() end)
     all_button:SetScript('OnClick', function() unignore_all(); populate() end)
 
-    menu:SetScript('OnMouseWheel', function(_, delta)
-        offset = offset - delta * 3
+    menu:SetScript('OnMouseWheel', function(self, delta)
+        -- 0.9.2 (Marcus): the wheel scrolls the list under the mouse, snoozed or ignored
+        local _, cursor_y = GetCursorPosition()
+        local top = snoozed_title:IsShown() and snoozed_title:GetTop()
+        if top and cursor_y / self:GetEffectiveScale() <= top then
+            snooze_offset = snooze_offset - delta * 3
+        else
+            offset = offset - delta * 3
+        end
         populate()
     end)
     menu:SetScript('OnEvent', function(self)
@@ -932,6 +941,7 @@ do
             menu:Hide()
         else
             offset = 0
+            snooze_offset = 0
             populate()
             menu:Show()
         end
