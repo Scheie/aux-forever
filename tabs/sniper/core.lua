@@ -945,6 +945,12 @@ WATCH_FAILURES = 2
 -- watch list can be longer.
 WATCH_BATCH = 50
 WATCH_MAX_KEYS = 1000
+-- 0.9.2 build 5 (Marcus): a watch round no longer asks for the whole watch list. It asks for the
+-- first batch (live deals, items that looked like a deal this session, then the most valuable) every
+-- round, and for WATCH_COLD_BATCHES of the rest in turn, so the promising items are asked about every
+-- few seconds instead of once per pass over the list. Every live deal is in a batch asked every round
+-- (the round tells by it when a deal sold), so with many live deals the first batches are several.
+WATCH_COLD_BATCHES = 2
 local watch = {} -- item key text -> item key
 local watch_value = {} -- item key text -> what one is worth at most (copper), for the order
 local watch_hits = {} -- item key text -> how often it looked like a deal this session
@@ -952,6 +958,7 @@ local watch_count = 0
 local watch_scope -- the scope id the watch list is for
 local last_full_at -- GetTime() of the last full round that got the whole list
 local watch_failures = 0
+local watch_cursor = 0 -- the batch of the rest the next watch round starts at
 watch_off = false -- this visit: the key searches did not answer
 early_off = false -- this visit: a list came back partial after early checks (below)
 
@@ -965,6 +972,7 @@ function forget_watch()
     watch_count = 0
     watch_scope = nil
     last_full_at = nil
+    watch_cursor = 0
 end
 
 -- whether an item can ever be a deal at the minimum profit, whatever it is listed at (judge's rule
@@ -1027,16 +1035,34 @@ local function watch_queries()
         end
     end
     sort(groups, function(a, b) return a.score > b.score end)
-    local queries, batch = {}, nil
+    local batches, batch = {}, nil
     for _, group in ipairs(groups) do
         if not batch or #batch > 0 and #batch + #group > WATCH_BATCH then
             batch = {}
-            tinsert(queries, {watch_keys = batch})
+            tinsert(batches, {watch_keys = batch})
         end
         for _, item_key in ipairs(group) do
             tinsert(batch, item_key)
         end
+        if group.score >= 2 * TIER then
+            batches[#batches].live = true
+        end
     end
+    -- every round: the first batch and any holding a live deal (they come first)
+    local hot = 1
+    while batches[hot + 1] and batches[hot + 1].live do
+        hot = hot + 1
+    end
+    local queries = {}
+    for i = 1, min(hot, #batches) do
+        tinsert(queries, batches[i])
+    end
+    -- in turn: the rest
+    local cold = #batches - hot
+    for i = 1, min(WATCH_COLD_BATCHES, cold) do
+        tinsert(queries, batches[hot + 1 + (watch_cursor + i - 1) % cold])
+    end
+    watch_cursor = cold > 0 and (watch_cursor + WATCH_COLD_BATCHES) % cold or 0
     return queries
 end
 
@@ -1247,6 +1273,28 @@ end
 
 -- 0.9.2 (speed): a round that took this long already gave the throttle its rest; the next starts at once
 LONG_ROUND = 5
+-- 0.9.2 build 5 (Marcus): a watch round is a few small requests, and every request waits for the
+-- auction house to be ready anyway, so the next starts after WATCH_PAUSE instead of ROUND_PAUSE,
+-- unless the auction house dropped a request in the last THROTTLE_CALM seconds
+WATCH_PAUSE = .2
+THROTTLE_CALM = 60
+local last_drop_at -- GetTime() the auction house last dropped a request
+
+function aux.event.AUX_LOADED()
+    aux.event_listener('AUCTION_HOUSE_THROTTLED_MESSAGE_DROPPED', function()
+        last_drop_at = GetTime()
+    end)
+end
+
+local function round_pause(watching, result)
+    if result and result.throttled then
+        last_drop_at = GetTime()
+    end
+    if watching and not (last_drop_at and GetTime() - last_drop_at < THROTTLE_CALM) then
+        return WATCH_PAUSE
+    end
+    return ROUND_PAUSE
+end
 last_watch_round = false -- whether the last finished round was a watch round
 
 function start_round()
@@ -1348,7 +1396,7 @@ function start_round()
             if whole then
                 mark_gone(seen, round_scope_id)
             end
-            next_round_at = GetTime() + (got_list and last_seconds >= LONG_ROUND and 0 or ROUND_PAUSE)
+            next_round_at = GetTime() + (got_list and last_seconds >= LONG_ROUND and 0 or round_pause(watching, result))
             deals_changed = true
         end,
         on_abort = function()
