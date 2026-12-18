@@ -25,6 +25,10 @@ MIN_DAYS = 3 -- days of price history needed before a price can be a deal agains
 -- own work for 8,000 items, measured in the test harness), and new deals were seen too late
 ROUND_PAUSE = 1
 MAX_DEALS = 100
+-- 0.9.2 build 7 (Marcus): every auction of an item that is a deal gets its own row (/aux sniper
+-- copies), the cheapest one and at most this many more. Trade goods stay one row: the buy bar
+-- already buys every unit that is a deal.
+MAX_COPIES = 20
 ALERT_GAP = 10 -- seconds: at most one sound per this long, however many deals turn up
 -- 0.8.2 (FB-028): a deal read this many seconds ago or less goes straight to the buy bar when
 -- clicked, without reading its auctions again (one request less between the sound and the purchase;
@@ -434,7 +438,7 @@ end
 
 local function find_deal(key)
     for i, deal in ipairs(deals) do
-        if deal.deal_key == key then
+        if deal.deal_key == key and not deal.deal_copy then
             return deal, i
         end
     end
@@ -462,6 +466,15 @@ local function set_gone(deal)
         deal.deal_gone = true
         deal.deal_gone_at = time()
         deals_changed = true
+    end
+end
+
+-- an item no longer a deal: its row and its other auctions' rows (copies)
+local function set_all_gone(key)
+    for _, deal in ipairs(deals) do
+        if deal.deal_key == key then
+            set_gone(deal)
+        end
     end
 end
 
@@ -544,7 +557,7 @@ function check_item(item_key, key, price, other_keys, round_reads, validator, ro
     end
     if not cheapest then
         tally(stats.opened, 'no buyout from another player')
-        set_gone(old)
+        set_all_gone(key)
         return
     end
     if not reason then
@@ -554,7 +567,7 @@ function check_item(item_key, key, price, other_keys, round_reads, validator, ro
         local why, why_pct = why_not(unit_price, usual, vendor, days, aux.account_data.sniper_percent, aux.account_data.sniper_profit, market)
         tally(stats.opened, why)
         note_miss(key, why, why_pct, unit_price, 'opened')
-        set_gone(old)
+        set_all_gone(key)
         return
     end
     tally(stats.opened, 'deal')
@@ -569,12 +582,52 @@ function check_item(item_key, key, price, other_keys, round_reads, validator, ro
     cheapest.deal_read_at = GetTime()
     cheapest.deal_list_price = price -- the item list's lowest price it was found at (Snooze all price)
     cheapest.deal_tiers = cheapest.commodity and tiers or nil
-    put_deal(cheapest, key, item_key, reason, profit, pct, market, round_scope_id)
+    put_deal(cheapest, key, item_key, reason, profit, pct, market, round_scope_id,
+        not cheapest.commodity and aux.account_data.sniper_copies and tiers or nil)
 end
 
 -- a deal found (record: its cheapest auction, or for an unchecked trade good its list row) goes into
 -- the table in place of the item's old one, with a sound when it is new or its price changed
-function put_deal(record, key, item_key, reason, profit, pct, market, round_scope_id)
+-- the other auctions of an item that are a deal too (extras: the item's deals, cheapest first), each
+-- a row of its own with the deal's facts; they replace the item's old ones. Returns true when one is new.
+local function put_copies(record, key, extras)
+    local before = {}
+    for i = #deals, 1, -1 do
+        local deal = deals[i]
+        if deal.deal_copy and deal.deal_key == key then
+            if not deal.deal_gone and deal.auction_id then
+                before[deal.auction_id] = deal
+            end
+            tremove(deals, i)
+        end
+    end
+    local new, count = false, 0
+    for _, copy in ipairs(extras or empty) do
+        if count >= MAX_COPIES then break end
+        if copy ~= record and copy.auction_id ~= record.auction_id then
+            local reason, profit, pct = judge_record(copy, record.deal_market)
+            if reason then
+                count = count + 1
+                for _, field in ipairs{'deal_key', 'deal_item_key', 'deal_scope', 'deal_market', 'deal_usual',
+                    'deal_history', 'deal_vendor', 'deal_days', 'deal_read_at', 'deal_list_price'} do
+                    copy[field] = record[field]
+                end
+                copy.deal_copy = true
+                -- its own row, apart from the item's other auctions at the same price
+                copy.search_signature = (copy.search_signature or '') .. ':' .. (copy.auction_id or count)
+                copy.deal_reason, copy.deal_profit, copy.deal_percent = reason, profit, pct
+                local was = copy.auction_id and before[copy.auction_id]
+                copy.deal_found = was and was.deal_found or time()
+                copy.row_pin = was and was.row_pin
+                new = new or not was
+                tinsert(deals, copy)
+            end
+        end
+    end
+    return new
+end
+
+function put_deal(record, key, item_key, reason, profit, pct, market, round_scope_id, extras)
     -- 0.9.2 (Marcus): the item list's check on ignored words needs the item's name, which the game
     -- may not have loaded yet (then it let the item through); the deal read has it, so it is
     -- checked again here
@@ -605,9 +658,10 @@ function put_deal(record, key, item_key, reason, profit, pct, market, round_scop
         tremove(deals, aux.key(deals, old))
     end
     tinsert(deals, record)
+    local new_copy = put_copies(record, key, extras)
     trim_deals()
     deals_changed = true
-    if not same then
+    if not same or new_copy then
         alert()
     end
 end
@@ -1922,13 +1976,20 @@ local function refresh_deal(record)
                     end
                 end
             else
-                -- the same auction, or another one at the shown price or lower (never more than shown)
+                -- the same auction, or another one at the shown price or lower (never more than shown),
+                -- but not one another row of the item shows (0.9.2 build 7, copies)
+                local taken = {}
+                for _, deal in ipairs(deals) do
+                    if deal ~= record and deal.deal_key == record.deal_key and not deal.deal_gone and deal.auction_id then
+                        taken[deal.auction_id] = true
+                    end
+                end
                 local found
                 for _, auction in ipairs(fresh) do
                     if auction.auction_id == record.auction_id then
                         found = auction
                         break
-                    elseif not found and ceil(auction.unit_buyout_price) <= ceil(record.unit_buyout_price) then
+                    elseif not found and not taken[auction.auction_id] and ceil(auction.unit_buyout_price) <= ceil(record.unit_buyout_price) then
                         found = auction
                     end
                 end
