@@ -80,13 +80,13 @@ local show_deal -- the buy bar for a deal (below, with the buying)
 -- other items while they were bought in 0.4.1, and that worked), and a gone deal cannot be bought:
 -- with those selected the rounds go on.
 local function holding()
-    return checked and not checked.commodity and not checked.deal_gone
+    return checked and not checked.commodity and not checked.deal_gone and not checked.deal_checking
 end
 
 -- the item key text of the selected deal while it can still be bought: the rounds do not open it
 -- again, which would put a new record in its place and drop the player's selection (H-010, finding 1)
 local function selected_live_key()
-    return checked and not checked.deal_gone and checked.deal_key
+    return checked and not checked.deal_gone and not checked.deal_checking and checked.deal_key
 end
 checking = nil -- during a round: {done, total} possible deals being opened
 deals_changed = false -- the table is redrawn soon (throttled) while a round finds deals
@@ -478,6 +478,53 @@ local function set_all_gone(key)
     end
 end
 
+-- 0.9.2 build 8 (Marcus): a possible deal shows at once, as a "checking" row from the item list,
+-- while it waits to be opened; opening it puts the deal in its place (put_deal) or takes it away
+-- (drop_checking). It cannot be bought until then. An item with a live deal keeps that row.
+local function show_checking(result, key, market, reason, profit, pct, round_scope_id)
+    local old = find_deal(key)
+    if old and (not old.deal_gone or old.deal_checking) then
+        return
+    end
+    local record = info.browse_record(result)
+    if not record then
+        return
+    end
+    for i = #deals, 1, -1 do
+        if deals[i].deal_key == key and deals[i] ~= checked then
+            tremove(deals, i)
+        end
+    end
+    local usual, vendor, days = item_facts(record.price_key, record.item_id)
+    record.deal_history, record.deal_vendor, record.deal_days = usual, vendor, days
+    record.deal_usual = usual and (days or 0) >= MIN_DAYS and max(usual, vendor or 0) or nil
+    record.deal_checking = true
+    record.deal_key, record.deal_item_key, record.deal_scope = key, result.itemKey, round_scope_id
+    record.deal_reason, record.deal_profit, record.deal_percent, record.deal_market = reason, profit, pct, market
+    record.deal_found = time()
+    tinsert(deals, record)
+    deals_changed = true
+end
+
+-- the checking rows of an item (all of them without a key) once it was opened, or the round ended
+-- before it was: taken away, or while the mouse is on the table (rows must not move under it) or
+-- the row is selected, shown as "not a deal" until then
+function drop_checking(key)
+    for i = #deals, 1, -1 do
+        local deal = deals[i]
+        if deal.deal_checking and (not key or deal.deal_key == key) then
+            if hover_pinned or deal == checked then
+                deal.deal_checking = nil
+                deal.deal_not_deal = true
+                deal.deal_gone = true
+            else
+                tremove(deals, i)
+            end
+            deals_changed = true
+        end
+    end
+end
+
 -- Open one item (inside the round) and keep its cheapest auction when it is a deal. price: its
 -- lowest price on the list, which counts as judged once the item is open.
 -- 0.9: round_reads caches each version read during the round so K versions of the same gear ending
@@ -650,7 +697,7 @@ function put_deal(record, key, item_key, reason, profit, pct, market, round_scop
     record.deal_profit = profit
     record.deal_percent = pct
     record.deal_usual = usual and max(usual, vendor or 0) or nil
-    local same = old and not old.deal_gone and not old.deal_bid == not record.deal_bid and deal_price(old) == deal_price(record)
+    local same = old and not old.deal_gone and not old.deal_checking and not old.deal_bid == not record.deal_bid and deal_price(old) == deal_price(record)
     record.deal_found = same and old.deal_found or time()
     -- a row kept in place while a deal is selected stays there with the new read (H-010, finding 3)
     record.row_pin = old and old.row_pin
@@ -674,7 +721,7 @@ end
 function M.trim_deals()
     local i = 1
     while #deals > MAX_DEALS and deals[i] do
-        if deals[i] == checked or deals[i].row_pin then
+        if deals[i] == checked or deals[i].row_pin or deals[i].deal_checking then
             i = i + 1
         else
             tremove(deals, i)
@@ -1302,6 +1349,7 @@ function judge_results(results, seen, pending, build_watch, round_scope_id)
                         watch_hits[key] = (watch_hits[key] or 0) + 1
                         if not unchecked_deal(result, key, price, market, reason, profit, pct, round_scope_id) then
                             tinsert(pending, {result = result, price_key = price_key, profit = profit})
+                            show_checking(result, key, market, reason, profit, pct, round_scope_id)
                         end
                     else
                         local why, why_pct = why_not(price, usual, vendor, days, percent, min_profit, market)
@@ -1352,6 +1400,7 @@ function open_candidates(pending, early, round_reads, validator, round_scope_id)
         -- selected while the round opened the ones before it
         if key ~= selected_live_key() then
             check_item(result.itemKey, key, result.minPrice, other_versions(result, candidate.price_key), round_reads, validator, round_scope_id)
+            drop_checking(key)
             opened = opened + 1
         end
         checking.done = checking.done + 1
@@ -1520,6 +1569,8 @@ function start_round()
                     stats.time[field] = (stats.time[field] or 0) + value
                 end
             end
+            -- possible deals the round did not get to open (throttled, or the list stopped)
+            drop_checking()
             if whole then
                 mark_gone(seen, round_scope_id)
             end
@@ -1529,6 +1580,7 @@ function start_round()
         on_abort = function()
             active = false
             checking = nil
+            drop_checking()
             next_round_at = running and GetTime() + ROUND_PAUSE or nil
         end,
     }
@@ -1761,31 +1813,11 @@ end
 function M.shown_deals()
     local shown = {}
     for _, deal in ipairs(deals) do
-        if judge_record(deal) then
+        if deal.deal_checking or deal.deal_not_deal or judge_record(deal) then
             tinsert(shown, deal)
         end
     end
     return shown
-end
-
--- Whether a redraw now would move the row under the mouse: rows moved under the cursor while Tyler
--- tried to pick one (0.4.1), so the table waited while the mouse was over its rows. The rows only,
--- not the buy bar under them (H-010, finding 3). While a deal is selected, it and the rows above it
--- stay in place (pin_rows), so the mouse may rest there: Tyler, 0.8.2 build 7, "I can hear sounds
--- like new entries should be popping up but they dont show up until I unselect" (the mouse stays on
--- the row just clicked). A row below the selected one can still move, and waits.
-function mouse_on_moving_row()
-    if not frame.listing.list:IsMouseOver() then
-        return false
-    elseif not checked then
-        return true
-    end
-    for _, row in pairs(listing.rows) do
-        if row.record and row:IsVisible() and row:IsMouseOver() then
-            return not row.record.row_pin
-        end
-    end
-    return false -- the header or the empty space under the rows
 end
 
 -- every frame while the tab is shown
@@ -1811,12 +1843,20 @@ function M.update()
         update_controls()
     end
     update_selection()
-    -- deals found during a round show up at once, at most twice a second, but never move the row
-    -- under the mouse (mouse_on_moving_row)
-    if deals_changed and GetTime() >= (next_deals or 0) and not mouse_on_moving_row() then
+    -- deals found during a round show up at once, at most twice a second. 0.9.2 build 8 (Marcus):
+    -- while the mouse is on the table, the rows there keep their places and new ones go in below
+    -- (hover_pin); they used to wait until the mouse left
+    local hovering = frame.listing.list:IsMouseOver()
+    if deals_changed and GetTime() >= (next_deals or 0) then
         next_deals = GetTime() + .5
         deals_changed = false
+        if hovering and not hover_pinned then
+            hover_pin()
+        end
         update_deals()
+    end
+    if hover_pinned and not hovering then
+        hover_unpin()
     end
     -- "found 20s ago" keeps counting
     if GetTime() >= (next_refresh or 0) then
@@ -2043,8 +2083,10 @@ end
 local keep_bought_message
 
 function show_deal(record)
-    if record.deal_gone then
-        buy_bar.show_note(record.name, record.deal_bought and 'Bought' or record.deal_bid_placed and 'Bid placed: the Bids tab shows whether you win'
+    if record.deal_checking then
+        buy_bar.show_note(record.name, 'Checking whether it is a deal...')
+    elseif record.deal_gone then
+        buy_bar.show_note(record.name, record.deal_not_deal and 'Not a deal once its auctions were read' or record.deal_bought and 'Bought' or record.deal_bid_placed and 'Bid placed: the Bids tab shows whether you win'
             or record.deal_bid and 'Gone: outbid, ended or bought out' or 'Gone: sold or relisted')
     else
         refresh_deal(record)
@@ -2162,6 +2204,28 @@ local function pin_rows(record)
             return
         end
     end
+end
+
+hover_pinned = false -- the rows are kept in place while the mouse is on the table
+
+function hover_pin()
+    hover_pinned = true
+    for i, row in ipairs(listing.rowInfo or empty) do
+        row.children[1].record.row_pin = i
+    end
+end
+
+-- the mouse left the table: possible deals that were not one go, and the table sorts again (but
+-- the selected row and those above it keep their places)
+function hover_unpin()
+    hover_pinned = false
+    for i = #deals, 1, -1 do
+        if deals[i].deal_not_deal and deals[i] ~= checked then
+            tremove(deals, i)
+        end
+    end
+    pin_rows(checked)
+    deals_changed = true
 end
 
 function update_selection()

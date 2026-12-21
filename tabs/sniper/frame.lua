@@ -71,8 +71,11 @@ M.columns = {
         width = .09,
         align = 'CENTER',
         fill = function(cell, record)
-            if record.deal_gone then
-                cell.text:SetText(aux.color.label.disabled(record.deal_bought and 'bought' or record.deal_bid_placed and 'bid placed' or 'gone'))
+            if record.deal_checking then
+                -- 0.9.2 build 8: a possible deal from the item list, not opened yet
+                cell.text:SetText(aux.color.gold('checking'))
+            elseif record.deal_gone then
+                cell.text:SetText(aux.color.label.disabled(record.deal_not_deal and 'no deal' or record.deal_bought and 'bought' or record.deal_bid_placed and 'bid placed' or 'gone'))
             elseif record.deal_bid then
                 -- 0.9.2: a bid deal says so, with its time left instead of when it was found
                 cell.text:SetText(aux.color.gold('bid ' .. info.time_left_label(record.duration or 2)))
@@ -1075,7 +1078,11 @@ end
 function M.deals_count(shown)
     local open, gone = 0, 0
     for _, deal in ipairs(shown) do
-        if deal.deal_gone then gone = gone + 1 else open = open + 1 end
+        if deal.deal_gone then
+            if not deal.deal_not_deal then gone = gone + 1 end
+        elseif not deal.deal_checking then
+            open = open + 1
+        end
     end
     local text = open .. ' to buy'
     if gone > 0 then
