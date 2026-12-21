@@ -46,14 +46,15 @@ local function item_entry(session, key, name)
 end
 
 -- a buy or sale aux saw itself, kept so its mail is not counted again
-local function note_live(session, kind, name, gross)
+-- key, net: a sale's item and what aux reckoned it brings after the cut, put right when its mail comes
+local function note_live(session, kind, name, gross, key, net)
     local now = time()
     for i = #session.live, 1, -1 do
         if now - session.live[i].at > LIVE_KEEP then
             tremove(session.live, i)
         end
     end
-    tinsert(session.live, {kind = kind, name = strlower(name or ''), left = gross, at = now})
+    tinsert(session.live, {kind = kind, name = strlower(name or ''), left = gross, gross = gross, key = key, net = net, at = now})
 end
 
 -- cost: copper for all units
@@ -80,7 +81,7 @@ function M.note_sale(key, name, units, gross, net, from_mail)
     entry.sold = entry.sold + max(1, units or 1)
     entry.net = entry.net + net
     if not from_mail and name then
-        note_live(session, 'sale', name, gross)
+        note_live(session, 'sale', name, gross, key, net)
     end
 end
 
@@ -205,7 +206,7 @@ local function seen_live(session, kind, name, amount)
     for _, entry in ipairs(session.live) do
         if entry.kind == kind and entry.name == name and entry.left >= amount - 1 then
             entry.left = entry.left - amount
-            return true
+            return entry
         end
     end
 end
@@ -241,8 +242,16 @@ local function read_mail(index)
         if not seen_live(session, 'buy', name, bid) then
             note_buy(key_of_name(name), name, units, bid, true)
         end
-    elseif not seen_live(session, 'sale', name, bid) then
-        note_sale(key_of_name(name), name, units, bid, bid - (consignment or 0), true)
+    else
+        local live = seen_live(session, 'sale', name, bid)
+        if not live then
+            note_sale(key_of_name(name), name, units, bid, bid - (consignment or 0), true)
+        elseif live.key and live.net and abs(live.gross - bid) <= 1 and session.items[live.key] then
+            -- 0.9.2 (Marcus): the mail tells the real cut; aux's reckoning of it is put right
+            local entry = session.items[live.key]
+            entry.net = entry.net + (bid - (consignment or 0)) - live.net
+            live.net = nil
+        end
     end
 end
 

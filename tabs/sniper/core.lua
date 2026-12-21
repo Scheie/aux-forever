@@ -658,6 +658,9 @@ function put_deal(record, key, item_key, reason, profit, pct, market, round_scop
         tremove(deals, aux.key(deals, old))
     end
     tinsert(deals, record)
+    if checking then
+        checking.found = checking.found + 1
+    end
     local new_copy = put_copies(record, key, extras)
     trim_deals()
     deals_changed = true
@@ -1337,7 +1340,7 @@ function open_candidates(pending, early, round_reads, validator, round_scope_id)
         return 0
     end
     sort(batch, function(a, b) return a.profit > b.profit end)
-    checking = {done = 0, total = #batch}
+    checking = {done = 0, total = #batch, found = 0}
     local t_open, requests_before = GetTime(), scan.requests_sent()
     local opened = 0
     for _, candidate in ipairs(batch) do
@@ -1871,7 +1874,7 @@ function M.status()
     -- 0.9.2: a round of the watch list only (see watch_round)
     local watched = last_watch_round and ' (watch list)' or ''
     if checking and checking.total > 0 then
-        return 'Watching', format('%s%s; checking %d possible %s (%d done)', done, watched, checking.total, checking.total == 1 and 'deal' or 'deals', checking.done)
+        return 'Watching', format('%s%s; checking %d possible %s (%d done, %d found)', done, watched, checking.total, checking.total == 1 and 'deal' or 'deals', checking.done, checking.found or 0)
     elseif round == 0 then
         return 'Watching', 'first round, reading the item list...'
     end
