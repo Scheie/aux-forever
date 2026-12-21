@@ -240,7 +240,13 @@ local function read_mail(index)
     local units = type(count) == 'number' and count > 0 and count or 1
     if invoice_type == 'buyer' then
         if not seen_live(session, 'buy', name, bid) then
-            note_buy(key_of_name(name), name, units, bid, true)
+            local key = key_of_name(name)
+            note_buy(key, name, units, bid, true)
+            -- 0.9.2 (Marcus): and it is Last bought (bought in Blizzard's window, or a bid won
+            -- offline), unless something newer is
+            if not strfind(key, '^name:') then
+                history.note_bought(key, ceil(bid / units), arrival)
+            end
         end
     else
         local live = seen_live(session, 'sale', name, bid)

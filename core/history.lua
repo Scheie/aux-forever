@@ -639,12 +639,17 @@ end
 -- 0.9.2 (Marcus): what you last paid for an item at the auction house (buyouts through aux's buy
 -- bar), per realm and faction, by price key: {price = copper each, at = time()}. A trade good bought
 -- across several prices keeps what one cost on average.
-function M.note_bought(item_key, unit_price)
+-- at: when it was bought (a mail's arrival); now when left out. An older buy does not replace a newer one.
+function M.note_bought(item_key, unit_price, at)
 	if not (item_key and unit_price and unit_price > 0 and aux.faction_data) then
 		return
 	end
 	aux.faction_data.bought = aux.faction_data.bought or {}
-	aux.faction_data.bought[item_key] = {price = unit_price, at = time()}
+	local old = aux.faction_data.bought[item_key]
+	if at and old and old.at >= at then
+		return
+	end
+	aux.faction_data.bought[item_key] = {price = unit_price, at = at or time()}
 end
 
 -- the price key a record of an auction is kept under
