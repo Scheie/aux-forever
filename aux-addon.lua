@@ -526,7 +526,12 @@ do
 				-- 0.9: only real bids belong in bid_auction_ids; gear buyouts end immediately and
 				-- used to push active bids out of the 200-entry list.
 				if record then
-					if purchased then history.note_buyout(record, amount) else history.note_bid(record, amount) end
+					-- 0.9.2 (Marcus): paying the buyout is a purchase, whichever answer came first. Only
+					-- AUCTION_HOUSE_PURCHASE_COMPLETED counted, and when the game's "bid placed" came
+					-- before it the buy was kept as a bid waiting for a "You won" message that a buyout
+					-- may never bring: it never became Last bought (seen with a recipe)
+					local bought = purchased or (record.buyout_price or 0) > 0 and amount >= record.buyout_price
+					if bought then history.note_buyout(record, amount) else history.note_bid(record, amount) end
 				end
 				if not purchased then
 					tinsert(character_data.bid_auction_ids, auction_id)

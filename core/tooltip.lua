@@ -238,13 +238,10 @@ function extend_tooltip(tooltip, link, quantity, data)
         end
     end
 
-    -- 0.9.2 (Marcus): what you last paid for one at the auction house, and when; on every item that
-    -- can be sold there, "never" when aux has not seen you buy one
-    if settings.bought ~= false and auctionable then
+    -- 0.9.2 (Marcus): what you last paid for one at the auction house, and when
+    if settings.bought ~= false then
         local paid, at = history.last_bought(item_key)
-        if not paid then
-            tooltip:AddLine('Last bought: ' .. aux.color.label.enabled('never'), aux.color.tooltip.value())
-        else
+        if paid then
             local days = floor((time() - at) / (24 * 60 * 60))
             local when = days <= 0 and 'today' or days == 1 and 'yesterday' or days .. ' days ago'
             local price = settings.money_icons and GetCoinTextureString(paid * quantity) or money.to_string2(paid * quantity)
