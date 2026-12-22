@@ -83,6 +83,21 @@ CHECK_AGAIN = 120 -- seconds before opening the tab checks again by itself
 LIST_WAIT = 5 -- seconds the check waits for the list to come in before it checks what is there
 
 checks = {} -- item key text -> {lowest = cheapest other seller per item, at_price = {[price] = other sellers}}
+-- 0.9.2 build 9 (Marcus): at one price the newest listing sells first, and the auction house does
+-- not say which is newest. So aux counts what others list at your price: what was there when your
+-- auction was first checked came before it (yours is newest, yellow, not cancelled), and more since
+-- then means someone listed after you (undercut, red). Others' units for trade goods, auctions for
+-- the rest. A sale and a new listing between two checks look like no change.
+others_now = {} -- auction ID -> others at its price at the last check
+local function match_base()
+    aux.character_data.auction_match = aux.character_data.auction_match or {}
+    return aux.character_data.auction_match -- auction ID -> fewest others at its price seen since it was posted
+end
+
+local function is_commodity(item_key)
+    local key_info = item_key and C_AuctionHouse.GetItemKeyInfo(item_key)
+    return type(key_info) == 'table' and key_info.isCommodity or false
+end
 checking = nil -- {done, total} while a check runs
 checked_at = nil
 cancelled = {} -- auction IDs the auction house confirmed cancelled, until the list no longer has them
@@ -113,10 +128,13 @@ function M.check_prices()
         return
     end
     local keys, item_ids, queries, wanted, seen, highest, lowest = {}, {}, {}, {}, {}, {}, {}
+    local mine = {} -- key -> {[price] = your units (trade goods) or auctions there}
     for _, record in ipairs(listing.records or empty) do
         if record.sale_status ~= 1 and record.item_search_key then
             local key = check_key(record)
             local price = ceil(record.unit_buyout_price or 0)
+            mine[key] = mine[key] or {}
+            mine[key][price] = (mine[key][price] or 0) + (is_commodity(record.item_search_key) and (record.count or 1) or 1)
             highest[key] = max(highest[key] or 0, price)
             if price > 0 and (not lowest[key] or price < lowest[key]) then
                 lowest[key] = price
@@ -226,13 +244,17 @@ function M.check_prices()
             if checking then checking.done = checking.done + 1 end
         end,
         on_auction = function(record)
-            if record.own then return end
             local k = check_key(record)
             if not wanted[k] then return end
             local price = ceil(record.unit_buyout_price)
             if price <= 0 then return end
             local entry = found[k] or {at_price = {}}
             found[k] = entry
+            -- 0.9.2 build 9: everything at the price, yours included (yours is taken off after)
+            entry.units = entry.units or {}
+            local units = record.commodity and (record.own and record.count or record.count + (record.own_count or 0)) or (record.auction_count or 1)
+            entry.units[price] = (entry.units[price] or 0) + units
+            if record.own then return end
             if not entry.lowest or price < entry.lowest then
                 entry.lowest = price
             end
@@ -259,6 +281,27 @@ function M.check_prices()
             if whole then
                 checked_at = time()
             end
+            -- 0.9.2 build 9: others at each auction's price, against the fewest seen since it was posted
+            local base, present = match_base(), {}
+            for _, record in ipairs(listing.records or empty) do
+                local id = record.auction_id
+                if id then present[id] = true end
+                local key = record.item_search_key and check_key(record)
+                local entry = key and wanted[key] and found[key]
+                if id and entry and record.sale_status ~= 1 then
+                    local price = ceil(record.unit_buyout_price or 0)
+                    local others = max(0, ((entry.units or empty)[price] or 0) - ((mine[key] or empty)[price] or 0))
+                    others_now[id] = others
+                    if not base[id] or others < base[id] then
+                        base[id] = others
+                    end
+                end
+            end
+            if whole then
+                for id in pairs(base) do
+                    if not present[id] then base[id] = nil end
+                end
+            end
             listing:UpdateRows()
         end,
         on_abort = function()
@@ -269,8 +312,9 @@ end
 
 -- 'sold', 'cancelled', 'cancelling', 'bid', 'no buyout', 'unchecked', 'undercut' (and by how much),
 -- or 'lowest'; the cheapest other price as the third value. 0.9.2 (Marcus): another seller at your
--- price counts as undercut by 0 (how many others as the fourth value): the newest listing at a price
--- sells first, so yours waits behind theirs. It was 'tied' and not counted as undercut.
+-- price listed after yours counts as undercut by 0 (how many others as the fourth value): the newest
+-- listing at a price sells first, so yours waits behind theirs. Others at your price that were there
+-- before it: 'newest' (build 9, see others_now).
 function M.auction_status(record)
     if record.sale_status == 1 then
         return 'sold'
@@ -291,7 +335,11 @@ function M.auction_status(record)
     if check.lowest and check.lowest < price then
         return 'undercut', price - check.lowest, check.lowest
     elseif check.at_price[price] then
-        return 'undercut', 0, check.lowest, check.at_price[price]
+        local now, base = others_now[record.auction_id or 0], match_base()[record.auction_id or 0]
+        if now and base and now > base then
+            return 'undercut', 0, check.lowest, check.at_price[price]
+        end
+        return 'newest', nil, check.lowest, check.at_price[price]
     end
     return 'lowest', nil, check.lowest
 end

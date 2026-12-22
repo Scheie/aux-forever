@@ -21,16 +21,16 @@ frame.listing = gui.panel(frame)
 frame.listing:SetPoint('TOPLEFT', aux.frame.content, 'TOPLEFT', 0, 0)
 frame.listing:SetPoint('BOTTOMRIGHT', aux.frame.content, 'BOTTOMRIGHT', 0, 0)
 
-local STATUS_RANK = {undercut = 1, tied = 2, unchecked = 3, lowest = 4, bid = 5, ['no buyout'] = 6, cancelling = 7, cancelled = 7, sold = 8}
+local STATUS_RANK = {undercut = 1, newest = 2, unchecked = 3, lowest = 4, bid = 5, ['no buyout'] = 6, cancelling = 7, cancelled = 7, sold = 8}
 
 local function status_text(record)
     local status, amount, lowest, others = auction_status(record)
     if status == 'undercut' and amount == 0 then
-        return aux.color.red('Matched by ' .. others .. (others == 1 and ' other' or ' others'))
+        return aux.color.red('Matched by ' .. others .. (others == 1 and ' other' or ' others') .. ', newer')
     elseif status == 'undercut' then
         return aux.color.red('Undercut by ' .. money.to_string(amount, true, nil, nil, true))
-    elseif status == 'tied' then
-        return aux.color.orange('Tied with ' .. amount .. (amount == 1 and ' other' or ' others'))
+    elseif status == 'newest' then
+        return aux.color.yellow('Matched by ' .. others .. (others == 1 and ' other' or ' others') .. ', yours newest')
     elseif status == 'lowest' then
         return aux.color.green(lowest and 'Lowest' or 'Only one listed')
     elseif status == 'sold' then
@@ -311,7 +311,7 @@ end
 
 function M.summary_text(counts)
     local parts = {}
-    for _, entry in ipairs{{'undercut', 'undercut'}, {'tied', 'tied'}, {'lowest', 'lowest'}, {'bid', 'with a bid'}, {'sold', 'sold'}, {'cancelling', 'cancelling'}, {'cancelled', 'cancelled'}} do
+    for _, entry in ipairs{{'undercut', 'undercut'}, {'newest', 'newest at their price'}, {'lowest', 'lowest'}, {'bid', 'with a bid'}, {'sold', 'sold'}, {'cancelling', 'cancelling'}, {'cancelled', 'cancelled'}} do
         local n = counts[entry[1]]
         if n and n > 0 then
             tinsert(parts, n .. ' ' .. entry[2])
@@ -332,12 +332,12 @@ local function selection_text(record)
     local status, amount, lowest = auction_status(record)
     if status == 'undercut' and amount == 0 then
         local cost = C_AuctionHouse.GetCancelCost(record.auction_id) or 0
-        return 'Others list it at your price, and the newest listing sells first. Cancelling costs ' .. money.to_string(cost, true) .. '; it comes back by mail, then post it again.'
+        return 'Someone listed it at your price after you, and the newest listing sells first. Cancelling costs ' .. money.to_string(cost, true) .. '; it comes back by mail, then post it again.'
     elseif status == 'undercut' then
         local cost = C_AuctionHouse.GetCancelCost(record.auction_id) or 0
         return 'Someone lists it at ' .. money.to_string(lowest, true) .. '. Cancelling costs ' .. money.to_string(cost, true) .. '; it comes back by mail, then post it again.'
-    elseif status == 'tied' then
-        return 'Others list it at your price.'
+    elseif status == 'newest' then
+        return 'Others list it at your price, but yours is the newest there, so it sells first. Cancel undercut leaves it.'
     elseif status == 'lowest' then
         return 'Yours is the cheapest.'
     elseif status == 'sold' then
