@@ -69,6 +69,7 @@ local t0
 local message, message_color, message_until
 
 local bar, icon, name_label, sub_label, chips, other_input, line1, line2, cancel_button, bid_button, primary_button
+local whisper_button
 
 -- helpers
 
@@ -393,6 +394,80 @@ local function can_bid_item()
     return not current.own and not record.own and not record.high_bidder and (record.buyout_price == 0 or record.bid_price < record.buyout_price)
 end
 
+-- 0.9.2 (Marcus): Whisper seller. A click opens the chat box with an offer to the auction's seller
+-- already written (/aux whisper sets the text and the percent); nothing is sent until the player
+-- presses Enter. aux never whispers by itself: automatic whispers to strangers get reported as spam,
+-- and enough reports mute the account. A seller asked about an item in the last ASK_AGAIN seconds
+-- needs a Shift-click to be asked again. Only an auction of one seller can be whispered about.
+ASK_AGAIN = 24 * 60 * 60
+M.WHISPER_TEMPLATE = 'Hi! Would you sell me your %item for %offer? I can pay right away, by COD mail or trade.'
+local asking = {} -- lower-case seller name -> what is asked, until the whisper is seen going out
+
+local function plain_coins(amount)
+    local gold, silver, copper = floor(amount / 10000), floor(amount / 100) % 100, amount % 100
+    local parts = {}
+    if gold > 0 then tinsert(parts, gold .. 'g') end
+    if silver > 0 then tinsert(parts, silver .. 's') end
+    if copper > 0 or #parts == 0 then tinsert(parts, copper .. 'c') end
+    return table.concat(parts, ' ')
+end
+
+local function asked_key(seller, record)
+    return strlower(seller) .. '|' .. (record.price_key or record.item_key or tostring(record.item_id))
+end
+
+-- when this seller was last asked about this item (time()), forgetting what is older than ASK_AGAIN
+local function last_asked(seller, record)
+    local asked = aux.account_data.whisper_asked
+    local now = time()
+    for key, at in pairs(asked) do
+        if now - at > ASK_AGAIN then asked[key] = nil end
+    end
+    return asked[asked_key(seller, record)]
+end
+
+local function whisper_seller(record)
+    local seller = record.owner
+    if not seller or record.own then return end
+    if last_asked(seller, record) and not IsShiftKeyDown() then
+        show_message({'You asked ' .. seller .. ' about this today', 'Shift-click Whisper to ask again'}, aux.color.red)
+        update()
+        return
+    end
+    local price = record.buyout_price > 0 and record.buyout_price or record.bid_price
+    local percent = aux.account_data.whisper_percent or 15
+    local offer = floor(price * (1 - percent / 100))
+    if offer >= 100 then offer = floor(offer / 100) * 100 end -- whole silver
+    local text = aux.account_data.whisper_template or M.WHISPER_TEMPLATE
+    local item = record.link or record.name or 'item'
+    if (record.count or 1) > 1 then item = record.count .. ' x ' .. item end
+    -- function replacements: a link's own % signs stay as they are
+    text = gsub(text, '%%item', function() return item end)
+    text = gsub(text, '%%offer', function() return plain_coins(offer) end)
+    text = gsub(text, '%%price', function() return plain_coins(price) end)
+    text = gsub(text, '%%pct', function() return tostring(percent) end)
+    asking[strlower(seller)] = asked_key(seller, record)
+    local open_chat = ChatFrame_OpenChat or ChatFrameUtil and ChatFrameUtil.OpenChat
+    if open_chat then
+        open_chat('/w ' .. seller .. ' ' .. text)
+    end
+end
+
+-- the whisper went out (the player pressed Enter): the seller counts as asked
+do
+    local f = CreateFrame('Frame')
+    f:RegisterEvent('CHAT_MSG_WHISPER_INFORM')
+    f:SetScript('OnEvent', function(_, _, _, target)
+        if type(target) ~= 'string' or not aux.account_data then return end
+        local lower = strlower(target)
+        local key = asking[lower] or asking[strlower(strmatch(target, '^([^%-]+)') or target)]
+        if key then
+            aux.account_data.whisper_asked[key] = time()
+            asking[lower] = nil
+        end
+    end)
+end
+
 local function update_item()
     local record = current.record
     local busy = current.busy()
@@ -421,6 +496,18 @@ local function update_item()
         set_lines('1 × ' .. current.name .. ' for ' .. money.to_string(record.buyout_price, true), at_price > 1 and 'The next one at this price is selected after buying' or 'The last one at this price')
     else
         set_lines('No buyout price', 'This auction can only be bid on')
+    end
+
+    -- Whisper seller: an auction of one other seller, with a price to offer on
+    local can_whisper = record.owner and not (record.own or current.own) and not item_confirm
+        and (record.buyout_price > 0 or (record.bid_price or 0) > 0)
+    if can_whisper then
+        local asked = last_asked(record.owner, record)
+        whisper_button:SetText(asked and 'Asked' or 'Whisper')
+        whisper_button.seller, whisper_button.asked = record.owner, asked
+        if not whisper_button:IsShown() then whisper_button:Show() end
+    elseif whisper_button:IsShown() then
+        whisper_button:Hide()
     end
 
     local can_buy = can_buy_item()
@@ -478,6 +565,15 @@ end
 -- the text uses the room up to the leftmost visible button
 local function fit_lines()
     local right = bid_button:IsShown() and bid_button or cancel_button:IsShown() and cancel_button or primary_button
+    -- the Whisper button sits left of the buttons, and the text left of it
+    if whisper_button:IsShown() then
+        if whisper_button.anchor ~= right then
+            whisper_button.anchor = right
+            whisper_button:ClearAllPoints()
+            whisper_button:SetPoint('RIGHT', right, 'LEFT', -6, 0)
+        end
+        right = whisper_button
+    end
     if right ~= lines_right then
         lines_right = right
         place_lines()
@@ -518,6 +614,7 @@ function M.show_commodity(params)
     message = nil
     mode = COMMODITY
     current = params
+    whisper_button:Hide()
     current.tier_list = params.tiers()
     current.quantities = quantities(params.max_stack)
     local last_chip = chips[max(1, min(#chips, #current.quantities))]
@@ -567,7 +664,7 @@ function M.clear()
     current = nil
     wipe_shown()
     for _, chip in ipairs(chips) do chip:Hide() end
-    for _, widget in ipairs{icon:GetParent(), icon, name_label, sub_label, other_input, cancel_button, bid_button, primary_button} do
+    for _, widget in ipairs{icon:GetParent(), icon, name_label, sub_label, other_input, cancel_button, bid_button, primary_button, whisper_button} do
         widget:Hide()
     end
     -- auxForever: with nothing selected the bar explains itself instead of showing an empty icon
@@ -918,6 +1015,25 @@ function M.create(parent)
     bid_button:Hide()
     -- for tests: what the Bid button shows when a bid is sent
     M.bid_button = bid_button
+
+    whisper_button = gui.button(bar, gui.font_size.small)
+    gui.set_size(whisper_button, 70, 42)
+    whisper_button:SetText('Whisper')
+    whisper_button:SetScript('OnClick', function()
+        if mode == ITEM and current then whisper_seller(current.record) end
+    end)
+    whisper_button:SetScript('OnEnter', function(self)
+        GameTooltip:SetOwner(self, 'ANCHOR_TOP')
+        GameTooltip:AddLine('Whisper ' .. (self.seller or 'the seller'))
+        GameTooltip:AddLine(format('Opens the chat box with an offer %d%% under the price (/aux whisper to change it). Nothing is sent until you press Enter.', aux.account_data.whisper_percent or 15), 1, 1, 1, true)
+        if self.asked then
+            GameTooltip:AddLine('You asked this seller about this item ' .. SecondsToTime(time() - self.asked) .. ' ago. Shift-click to ask again.', 1, .3, .3, true)
+        end
+        GameTooltip:AddLine('Whispering many players who did not ask for it gets you reported for spam.', .6, .6, .6, true)
+        GameTooltip:Show()
+    end)
+    whisper_button:SetScript('OnLeave', function() GameTooltip:Hide() end)
+    whisper_button:Hide()
 
     line1 = gui.label(bar, gui.font_size.medium)
     line1:SetJustifyH('LEFT')

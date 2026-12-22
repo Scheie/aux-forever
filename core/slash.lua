@@ -80,6 +80,24 @@ function SlashCmdList.AUX(command)
         require('aux.tabs.sniper').settings_changed()
         local names = {watch = 'watch list', early = 'early checks', quick = 'unchecked trade goods', bids = 'bid deals', copies = 'every auction that is a deal'}
         aux.print('sniper ' .. names[arguments[2]] .. ' ' .. status(aux.account_data[field]))
+    elseif arguments[1] == 'whisper' then
+        -- 0.9.2: Whisper seller (gui/buy_bar.lua): /aux whisper [percent <n>|template <text>|template reset]
+        local buy_bar = require('aux.gui.buy_bar')
+        local rest = strmatch(command, '^%s*whisper%s+template%s+(.-)%s*$')
+        local percent = arguments[2] == 'percent' and tonumber(arguments[3])
+        if percent and percent >= 0 and percent < 100 then
+            aux.account_data.whisper_percent = percent
+            aux.print(format('Whisper: offers %d%% under the price.', percent))
+        elseif rest and strlower(rest) == 'reset' then
+            aux.account_data.whisper_template = nil
+            aux.print('Whisper: the text is back to: ' .. buy_bar.WHISPER_TEMPLATE)
+        elseif rest and rest ~= '' then
+            aux.account_data.whisper_template = rest
+            aux.print('Whisper: the text is now: ' .. rest)
+        else
+            aux.print(format('Whisper: offers %d%% under the price. Text: %s', aux.account_data.whisper_percent or 15, aux.account_data.whisper_template or buy_bar.WHISPER_TEMPLATE))
+            aux.print('/aux whisper percent <n>, /aux whisper template <text> (%item, %offer, %price, %pct), /aux whisper template reset')
+        end
     elseif arguments[1] == 'fullscan' and arguments[2] == 'early' then
         -- 0.9.2: a Full scan before the 15 minutes are up, to test whether Forever's server allows it
         if not info.auction_house_open() then
@@ -322,6 +340,7 @@ function SlashCmdList.AUX(command)
 		aux.print('- debug list (times the item list of the whole auction house)')
 		aux.print('- debug sniper (why the Sniper turned items down)')
 		aux.print('- fullscan early (test: a Full scan before the 15 minutes are up)')
+		aux.print('- whisper (Whisper seller: the offer percent and text)')
 		aux.print('- debug keys (tries the one-request price check with your auctions)')
 		aux.print('- memory (how much memory aux uses)')
 		aux.print('- price <item> (what aux has recorded for an item)')

@@ -340,6 +340,9 @@ function event.AUX_LOADED()
         sniper_quick = false,
         sniper_bids = true, -- 0.9.2: bid deals (/aux sniper bids)
         sniper_copies = true, -- 0.9.2 build 7: a row for every auction of an item that is a deal
+        -- 0.9.2: Whisper seller on the buy bar (/aux whisper); template nil: the built-in text
+        whisper_percent = 15,
+        whisper_asked = {}, -- lower-case seller|price key -> time() the whisper went out
         -- 0.9.2 build 6: items asked about first in watch rounds, lower-case name -> name as given
         -- (/aux sniper priority)
         sniper_priority = {},
