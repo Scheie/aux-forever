@@ -446,6 +446,37 @@ end
 
 -- One sound for a burst of finds: the first round with a loose setting can find dozens of deals,
 -- each opened one by one (about half a second each), and a sound per deal played over and over.
+-- 0.9.2 (Marcus): the sound plays with the game in the background too. The game is silent there
+-- unless "Sound in Background" is on (Sound_EnableSoundWhenGameIsInBG); it is turned on for the
+-- sound's few seconds and then back to what it was, so the rest of the game stays silent.
+local BG_CVAR, BG_SECONDS = 'Sound_EnableSoundWhenGameIsInBG', 4
+local bg_restore -- the setting's value to put back, while it is turned on for a sound
+
+local function restore_background_sound()
+    if bg_restore ~= nil then
+        pcall(SetCVar, BG_CVAR, bg_restore)
+        bg_restore = nil
+    end
+end
+
+function play_alert()
+    if bg_restore == nil and GetCVar and GetCVar(BG_CVAR) == '0' then
+        bg_restore = '0'
+        pcall(SetCVar, BG_CVAR, '1')
+        if C_Timer and C_Timer.After then
+            C_Timer.After(BG_SECONDS, restore_background_sound)
+        end
+    end
+    PlaySound(SOUNDKIT.RAID_WARNING or 8959, 'Master')
+end
+
+-- logging out within those seconds does not leave it on
+do
+    local logout = CreateFrame('Frame')
+    logout:RegisterEvent('PLAYER_LOGOUT')
+    logout:SetScript('OnEvent', restore_background_sound)
+end
+
 function M.alert()
     local now = GetTime()
     if last_alert and now - last_alert < ALERT_GAP then
@@ -453,7 +484,7 @@ function M.alert()
     end
     last_alert = now
     if aux.account_data.sniper_sound then
-        PlaySound(SOUNDKIT.RAID_WARNING or 8959, 'Master')
+        play_alert()
     end
     if type(FlashClientIcon) == 'function' then
         FlashClientIcon()
