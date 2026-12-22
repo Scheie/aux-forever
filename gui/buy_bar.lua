@@ -397,9 +397,9 @@ end
 -- 0.9.2 (Marcus): Whisper seller. A click opens the chat box with an offer to the auction's seller
 -- already written (/aux whisper sets the text and the percent); nothing is sent until the player
 -- presses Enter. aux never whispers by itself: automatic whispers to strangers get reported as spam,
--- and enough reports mute the account. A seller asked about an item in the last ASK_AGAIN seconds
+-- and enough reports mute the account. A seller asked about an item in the last whisper_hours hours
 -- needs a Shift-click to be asked again. Only an auction of one seller can be whispered about.
-ASK_AGAIN = 24 * 60 * 60
+-- Everything is set with /aux whisper (account_data.whisper_*).
 M.WHISPER_TEMPLATE = 'Hi! Would you sell me your %item for %offer? I can pay right away, by COD mail or trade.'
 local asking = {} -- lower-case seller name -> what is asked, until the whisper is seen going out
 
@@ -416,14 +416,28 @@ local function asked_key(seller, record)
     return strlower(seller) .. '|' .. (record.price_key or record.item_key or tostring(record.item_id))
 end
 
--- when this seller was last asked about this item (time()), forgetting what is older than ASK_AGAIN
+-- when this seller was last asked about this item (time()), forgetting what is older than whisper_hours
 local function last_asked(seller, record)
     local asked = aux.account_data.whisper_asked
+    local keep = (aux.account_data.whisper_hours or 24) * 60 * 60
     local now = time()
     for key, at in pairs(asked) do
-        if now - at > ASK_AGAIN then asked[key] = nil end
+        if now - at > keep then asked[key] = nil end
     end
     return asked[asked_key(seller, record)]
+end
+
+-- the offer for a price: whisper_percent under it, rounded down to whole gold (whisper_round
+-- 'gold', the default; under 1g to whole silver), whole silver ('silver') or not at all ('none')
+function M.whisper_offer(price)
+    local offer = floor(price * (1 - (aux.account_data.whisper_percent or 15) / 100))
+    local round = aux.account_data.whisper_round or 'gold'
+    if round == 'gold' and offer >= 10000 then
+        offer = floor(offer / 10000) * 10000
+    elseif round ~= 'none' and offer >= 100 then
+        offer = floor(offer / 100) * 100
+    end
+    return offer
 end
 
 local function whisper_seller(record)
@@ -436,8 +450,7 @@ local function whisper_seller(record)
     end
     local price = record.buyout_price > 0 and record.buyout_price or record.bid_price
     local percent = aux.account_data.whisper_percent or 15
-    local offer = floor(price * (1 - percent / 100))
-    if offer >= 100 then offer = floor(offer / 100) * 100 end -- whole silver
+    local offer = M.whisper_offer(price)
     local text = aux.account_data.whisper_template or M.WHISPER_TEMPLATE
     local item = record.link or record.name or 'item'
     if (record.count or 1) > 1 then item = record.count .. ' x ' .. item end
@@ -499,8 +512,9 @@ local function update_item()
     end
 
     -- Whisper seller: an auction of one other seller, with a price to offer on
-    local can_whisper = record.owner and not (record.own or current.own) and not item_confirm
-        and (record.buyout_price > 0 or (record.bid_price or 0) > 0)
+    local whisper_price = record.buyout_price > 0 and record.buyout_price or record.bid_price or 0
+    local can_whisper = aux.account_data.whisper_button ~= false and record.owner and not (record.own or current.own)
+        and not item_confirm and whisper_price > 0 and whisper_price >= (aux.account_data.whisper_min or 0) * 10000
     if can_whisper then
         local asked = last_asked(record.owner, record)
         whisper_button:SetText(asked and 'Asked' or 'Whisper')
@@ -1025,7 +1039,7 @@ function M.create(parent)
     whisper_button:SetScript('OnEnter', function(self)
         GameTooltip:SetOwner(self, 'ANCHOR_TOP')
         GameTooltip:AddLine('Whisper ' .. (self.seller or 'the seller'))
-        GameTooltip:AddLine(format('Opens the chat box with an offer %d%% under the price (/aux whisper to change it). Nothing is sent until you press Enter.', aux.account_data.whisper_percent or 15), 1, 1, 1, true)
+        GameTooltip:AddLine(format('Opens the chat box with an offer %d%% under the price (/aux whisper to change it and the text). Nothing is sent until you press Enter.', aux.account_data.whisper_percent or 15), 1, 1, 1, true)
         if self.asked then
             GameTooltip:AddLine('You asked this seller about this item ' .. SecondsToTime(time() - self.asked) .. ' ago. Shift-click to ask again.', 1, .3, .3, true)
         end

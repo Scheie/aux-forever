@@ -81,22 +81,42 @@ function SlashCmdList.AUX(command)
         local names = {watch = 'watch list', early = 'early checks', quick = 'unchecked trade goods', bids = 'bid deals', copies = 'every auction that is a deal'}
         aux.print('sniper ' .. names[arguments[2]] .. ' ' .. status(aux.account_data[field]))
     elseif arguments[1] == 'whisper' then
-        -- 0.9.2: Whisper seller (gui/buy_bar.lua): /aux whisper [percent <n>|template <text>|template reset]
+        -- 0.9.2: Whisper seller (gui/buy_bar.lua), every part of it:
+        -- /aux whisper [on|off|percent <n>|round gold|silver|none|hours <n>|min <gold>|template <text>|template reset]
         local buy_bar = require('aux.gui.buy_bar')
-        local rest = strmatch(command, '^%s*whisper%s+template%s+(.-)%s*$')
-        local percent = arguments[2] == 'percent' and tonumber(arguments[3])
-        if percent and percent >= 0 and percent < 100 then
-            aux.account_data.whisper_percent = percent
-            aux.print(format('Whisper: offers %d%% under the price.', percent))
-        elseif rest and strlower(rest) == 'reset' then
-            aux.account_data.whisper_template = nil
+        local data = aux.account_data
+        local what, value = arguments[2], tonumber(arguments[3])
+        local template = strmatch(command, '^%s*whisper%s+template%s+(.-)%s*$')
+        if what == 'on' or what == 'off' then
+            data.whisper_button = what == 'on'
+            aux.print('Whisper: the button is ' .. status(data.whisper_button) .. '.')
+        elseif what == 'percent' and value and value >= 0 and value < 100 then
+            data.whisper_percent = value
+            aux.print(format('Whisper: offers %s%% under the price.', value))
+        elseif what == 'round' and (arguments[3] == 'gold' or arguments[3] == 'silver' or arguments[3] == 'none') then
+            data.whisper_round = arguments[3]
+            aux.print('Whisper: offers are rounded down to ' .. (arguments[3] == 'none' and 'the copper' or 'whole ' .. arguments[3]) .. '.')
+        elseif what == 'hours' and value and value >= 0 then
+            data.whisper_hours = value
+            aux.print(format('Whisper: a seller asked about an item needs Shift to be asked again for %s hours.', value))
+        elseif what == 'min' and value and value >= 0 then
+            data.whisper_min = value
+            aux.print(format('Whisper: the button shows for prices from %sg.', value))
+        elseif template and strlower(template) == 'reset' then
+            data.whisper_template = nil
             aux.print('Whisper: the text is back to: ' .. buy_bar.WHISPER_TEMPLATE)
-        elseif rest and rest ~= '' then
-            aux.account_data.whisper_template = rest
-            aux.print('Whisper: the text is now: ' .. rest)
+        elseif template and template ~= '' then
+            data.whisper_template = template
+            aux.print('Whisper: the text is now: ' .. template)
         else
-            aux.print(format('Whisper: offers %d%% under the price. Text: %s', aux.account_data.whisper_percent or 15, aux.account_data.whisper_template or buy_bar.WHISPER_TEMPLATE))
-            aux.print('/aux whisper percent <n>, /aux whisper template <text> (%item, %offer, %price, %pct), /aux whisper template reset')
+            aux.print('Whisper seller [' .. status(data.whisper_button ~= false) .. ']')
+            aux.print(format('- percent [%s%%] (the offer, under the price)', data.whisper_percent or 15))
+            aux.print('- round [' .. (data.whisper_round or 'gold') .. '] (gold, silver or none)')
+            aux.print(format('- hours [%s] (before a seller can be asked about an item again without Shift)', data.whisper_hours or 24))
+            aux.print(format('- min [%sg] (the button shows from this price)', data.whisper_min or 0))
+            aux.print('- template [' .. (data.whisper_template or buy_bar.WHISPER_TEMPLATE) .. ']')
+            aux.print('  (%item, %offer, %price, %pct; template reset for the built-in text)')
+            aux.print('/aux whisper on|off, percent <n>, round <gold|silver|none>, hours <n>, min <gold>, template <text>')
         end
     elseif arguments[1] == 'fullscan' and arguments[2] == 'early' then
         -- 0.9.2: a Full scan before the 15 minutes are up, to test whether Forever's server allows it

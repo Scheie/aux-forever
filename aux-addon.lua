@@ -342,6 +342,10 @@ function event.AUX_LOADED()
         sniper_copies = true, -- 0.9.2 build 7: a row for every auction of an item that is a deal
         -- 0.9.2: Whisper seller on the buy bar (/aux whisper); template nil: the built-in text
         whisper_percent = 15,
+        whisper_round = 'gold', -- 'gold', 'silver' or 'none'
+        whisper_hours = 24, -- a seller asked about an item is asked again only with Shift for this long
+        whisper_min = 0, -- the button shows for prices from this many gold
+        whisper_button = true,
         whisper_asked = {}, -- lower-case seller|price key -> time() the whisper went out
         -- 0.9.2 build 6: items asked about first in watch rounds, lower-case name -> name as given
         -- (/aux sniper priority)
