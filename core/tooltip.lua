@@ -121,8 +121,39 @@ function aux.event.AUX_LOADED()
         if not link then
             return
         end
-        extend_tooltip(tooltip, link, tooltip_quantity(tooltip), data)
+        -- 0.9.2 (Marcus): a recipe's tooltip holds the item it makes, and the call can come for
+        -- that item: the lines were the made item's (no Last bought for the recipe bought). The
+        -- recipe the tooltip is for counts then, and the lines are added once per tooltip.
+        local outer = recipe_link(tooltip)
+        if outer then
+            link = outer
+        end
+        if tooltip.aux_extended == link then
+            return
+        end
+        tooltip.aux_extended = link
+        extend_tooltip(tooltip, link, outer and 1 or tooltip_quantity(tooltip), data)
     end)
+    for _, tooltip in ipairs{GameTooltip, ItemRefTooltip} do
+        tooltip:HookScript('OnTooltipCleared', function(self)
+            self.aux_extended = nil
+        end)
+    end
+end
+
+-- the link of the recipe a tooltip is shown for, or nil when it is not a recipe
+function recipe_link(tooltip)
+    if not tooltip.GetItem then
+        return
+    end
+    local ok, _, link = pcall(tooltip.GetItem, tooltip)
+    if not ok or type(link) ~= 'string' or is_secret(link) or not strfind(link, 'item:', 1, true) then
+        return
+    end
+    local class_id = select(6, GetItemInfoInstant(link))
+    if class_id == (Enum.ItemClass and Enum.ItemClass.Recipe or 9) then
+        return link
+    end
 end
 
 -- auxForever: whether an item can be auctioned is read from a hidden tooltip of the item, which
