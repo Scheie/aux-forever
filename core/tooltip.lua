@@ -150,7 +150,12 @@ function recipe_link(tooltip)
     if not ok or type(link) ~= 'string' or is_secret(link) or not strfind(link, 'item:', 1, true) then
         return
     end
-    local class_id = select(6, GetItemInfoInstant(link))
+    -- Forever has only C_Item's
+    local instant = C_Item and C_Item.GetItemInfoInstant or GetItemInfoInstant
+    if not instant then
+        return
+    end
+    local class_id = select(6, instant(link))
     if class_id == (Enum.ItemClass and Enum.ItemClass.Recipe or 9) then
         return link
     end
