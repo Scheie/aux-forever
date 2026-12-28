@@ -1041,7 +1041,7 @@ do
     btn:SetScript('OnEnter', function(self)
         GameTooltip:SetOwner(self, 'ANCHOR_BOTTOM')
         GameTooltip:AddLine('Snooze all price')
-        GameTooltip:AddLine('Every deal still to buy in the list is not shown at its price now for the minutes in the box. If an item is listed at any other price, it shows again at once. They are listed under Ignored, where a click brings one back early.', 1, 1, 1, true)
+        GameTooltip:AddLine('Every deal still to buy in the list is not shown at its prices now for the minutes in the box: each price an item has rows at (its other auctions too), so buying the cheapest does not bring it back at the next. If an item is listed at any other price, it shows again at once. They are listed under Ignored, where a click brings one back early.', 1, 1, 1, true)
         GameTooltip:Show()
     end)
     btn:SetScript('OnLeave', function() GameTooltip:Hide() end)

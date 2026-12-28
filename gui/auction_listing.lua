@@ -594,6 +594,9 @@ local methods = {
             tinsert(parts, 'Click: select')
         end
         tinsert(parts, 'Right-click: search')
+        if self.middle_hint then
+            tinsert(parts, self.middle_hint)
+        end
         if not self.rowInfo.single_item then
             if self.expanded[row.expandKey] then
                 tinsert(parts, 'Double-click: collapse')
@@ -1096,7 +1099,7 @@ local function create_row(rt, i)
     local row = CreateFrame('Button', nil, rt.contentFrame)
     row.rt = rt
     row:SetHeight(rt.ROW_HEIGHT)
-    row:RegisterForClicks('LeftButtonUp', 'RightButtonUp')
+    row:RegisterForClicks('LeftButtonUp', 'RightButtonUp', 'MiddleButtonUp')
     row:SetScript('OnEnter', rt.OnEnter)
     row:SetScript('OnLeave', rt.OnLeave)
     row:SetScript('OnClick', rt.OnClick)

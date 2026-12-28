@@ -120,7 +120,8 @@ end
 -- with the same stats (Ritual Belt of Arcane Protection under four, seen 2026-10-17), and a check of
 -- the exact version alone said "Only one listed" with others of the name for sale. Such gear is read
 -- with a name search of the item (every version), anything else by its item key as before.
-function M.check_prices()
+-- 0.9.2 (Marcus): only, an auction: just its item is checked (middle-click on its row)
+function M.check_prices(only)
     -- 0.9.2: a click while a check runs is ignored (the button is off then). It used to start the
     -- check over, and stopping the old one cleared the new one's progress, so the line went back
     -- to "Prices checked ..." while it ran: the button looked dead.
@@ -129,8 +130,9 @@ function M.check_prices()
     end
     local keys, item_ids, queries, wanted, seen, highest, lowest = {}, {}, {}, {}, {}, {}, {}
     local mine = {} -- key -> {[price] = your units (trade goods) or auctions there}
+    local only_key = only and only.item_search_key and check_key(only)
     for _, record in ipairs(listing.records or empty) do
-        if record.sale_status ~= 1 and record.item_search_key then
+        if record.sale_status ~= 1 and record.item_search_key and (not only or check_key(record) == only_key) then
             local key = check_key(record)
             local price = ceil(record.unit_buyout_price or 0)
             mine[key] = mine[key] or {}
@@ -278,7 +280,7 @@ function M.check_prices()
                 end
             end
             checking = nil
-            if whole then
+            if whole and not only then
                 checked_at = time()
             end
             -- 0.9.2 build 9: others at each auction's price, against the fewest seen since it was posted

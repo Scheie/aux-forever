@@ -538,19 +538,15 @@ local function show_checking(result, key, market, reason, profit, pct, round_sco
 end
 
 -- the checking rows of an item (all of them without a key) once it was opened, or the round ended
--- before it was: taken away, or while the mouse is on the table (rows must not move under it) or
--- the row is selected, shown as "not a deal" until then
+-- before it was. 0.9.2 (Marcus): each stays as "no deal" until the list is cleared (Clear), so an
+-- item that looked cheap but was not (a few cheap units in front of a wall, a market to buy out
+-- and reset) can still be looked at
 function drop_checking(key)
-    for i = #deals, 1, -1 do
-        local deal = deals[i]
+    for _, deal in ipairs(deals) do
         if deal.deal_checking and (not key or deal.deal_key == key) then
-            if hover_pinned or deal == checked then
-                deal.deal_checking = nil
-                deal.deal_not_deal = true
-                deal.deal_gone = true
-            else
-                tremove(deals, i)
-            end
+            deal.deal_checking = nil
+            deal.deal_not_deal = true
+            deal.deal_gone = true
             deals_changed = true
         end
     end
@@ -752,7 +748,7 @@ end
 function M.trim_deals()
     local i = 1
     while #deals > MAX_DEALS and deals[i] do
-        if deals[i] == checked or deals[i].row_pin or deals[i].deal_checking then
+        if deals[i] == checked or deals[i].row_pin or deals[i].deal_checking or deals[i].deal_not_deal then
             i = i + 1
         else
             tremove(deals, i)
@@ -1053,6 +1049,9 @@ local function snoozed(key, price)
     local entry = key and aux.account_data.sniper_snoozed[key]
     if not entry then return false end
     if time() < (entry['until'] or 0) then
+        if entry.prices and price then
+            return entry.prices[price] or false
+        end
         return not (entry.price and price and entry.price ~= price)
     end
     aux.account_data.sniper_snoozed[key] = nil
@@ -1724,18 +1723,38 @@ function M.ignored_words()
 end
 
 -- 0.9.1: hides a deal, and its item's other versions, for sniper_snooze_minutes
--- 0.9.2 (Snooze all price): at_price hides only this version at the item list's price it was found
--- at; any other price shows it again at once
+-- 0.9.2 (Snooze all price): at_price hides only this version at the item list's prices it was found
+-- at; any other price shows it again at once. Marcus: every price of the item's rows counts (its
+-- copies, trade good tiers), so buying the cheapest does not bring it back at the next one, and a
+-- snooze still running gains the new prices.
 local function add_snooze(record, at_price)
     local minutes = max(1, aux.account_data.sniper_snooze_minutes or 30)
     if at_price then
-        aux.account_data.sniper_snoozed[record.deal_key] = {['until'] = time() + minutes * 60, name = record.name,
-            price = record.deal_list_price or ceil(record.unit_buyout_price)}
+        local old = aux.account_data.sniper_snoozed[record.deal_key]
+        local prices = old and time() < (old['until'] or 0) and old.prices or {}
+        if old and old.price and time() < (old['until'] or 0) then
+            prices[old.price] = true
+        end
+        local function add(price)
+            if price and price > 0 then
+                prices[ceil(price)] = true
+            end
+        end
+        local function add_deal(deal)
+            add(deal.deal_list_price)
+            add(deal.unit_buyout_price)
+            for _, tier in ipairs(deal.deal_tiers or empty) do
+                add(tier.unit_buyout_price)
+            end
+        end
+        add_deal(record)
         for i = #deals, 1, -1 do
             if deals[i].deal_key == record.deal_key then
+                add_deal(deals[i])
                 tremove(deals, i)
             end
         end
+        aux.account_data.sniper_snoozed[record.deal_key] = {['until'] = time() + minutes * 60, name = record.name, prices = prices}
         return
     end
     local price_key = record.price_key or record.deal_key
@@ -1784,8 +1803,17 @@ function M.snoozed_items()
     for key, entry in pairs(aux.account_data.sniper_snoozed) do
         if snoozed(key) then
             local name = entry.name or key
+            local list = {}
+            for price in pairs(entry.prices or empty) do
+                tinsert(list, price)
+            end
+            sort(list)
             if entry.price then
                 name = name .. ' at ' .. money.to_string(entry.price, true)
+            elseif #list == 1 then
+                name = name .. ' at ' .. money.to_string(list[1], true)
+            elseif #list > 1 then
+                name = name .. ' at ' .. money.to_string(list[1], true) .. ' to ' .. money.to_string(list[#list], true) .. ' (' .. #list .. ' prices)'
             end
             tinsert(items, {key = key, name = name, left = entry['until'] - time()})
         end
@@ -2246,15 +2274,9 @@ function hover_pin()
     end
 end
 
--- the mouse left the table: possible deals that were not one go, and the table sorts again (but
--- the selected row and those above it keep their places)
+-- the mouse left the table: it sorts again (but the selected row and those above it keep their places)
 function hover_unpin()
     hover_pinned = false
-    for i = #deals, 1, -1 do
-        if deals[i].deal_not_deal and deals[i] ~= checked then
-            tremove(deals, i)
-        end
-    end
     pin_rows(checked)
     deals_changed = true
 end

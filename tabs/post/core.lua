@@ -843,7 +843,8 @@ end
 -- price sells first (Unknown on Forever, experiment E6 in docs/forever-auction-house.md). Undercut
 -- mode (the goblin toggle) goes one step below it, like aux on Classic.
 -- 0.9.2 (Marcus): a suggested price of whole gold goes one step below it (12g becomes 11g 99s
--- 99c); matching your own listing keeps its price.
+-- 99c) only when it is the usual price or another ending's: another seller's listing is matched
+-- as it is, and matching your own listing keeps its price.
 function M.undercut(record, stack_size, bid)
     if record.own then
         return record.unit_price
@@ -854,7 +855,7 @@ function M.undercut(record, stack_size, bid)
         -- one step below: 1 copper (1 silver only where copper values are not supported)
         price = max(step, price - step)
     end
-    if price >= 10000 and price % 10000 == 0 then
+    if (record.historical_value or record.other_ending) and price >= 10000 and price % 10000 == 0 then
         price = price - step
     end
     return price

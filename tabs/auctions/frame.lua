@@ -139,11 +139,15 @@ listing.one_row_each = true
 listing:SetSort(3, 8)
 listing:Reset()
 listing.alt_hint = 'Alt-click: cancel'
+listing.middle_hint = 'Middle-click: check its prices'
 listing:SetHandler('OnClick', function(row, button)
 	if IsAltKeyDown() and aux.account_data.action_shortcuts then
 		if listing:GetSelection() and listing:GetSelection().record == row.record then
             cancel_button:Click()
 		end
+	elseif button == 'MiddleButton' then
+		-- 0.9.2 (Marcus): this item's prices only
+		check_prices(row.record)
 	elseif button == 'RightButton' then
 		local record = row.record
 		aux.set_tab(1)
