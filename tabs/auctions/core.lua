@@ -92,16 +92,18 @@ others_now = {} -- auction ID -> others at its price at the last check
 -- 0.9.2 (Marcus): what others had at the price when the Post tab posted it (tabs/post/core.lua,
 -- note_posted_price), so an auction first checked after someone matched it is undercut: 1 other at
 -- your price when posted and 2 at the first check is one listed after yours. Several posts of one
--- item at one price: the fewest counts (more since then is taken as undercut).
+-- item at one price: the newest counts, since an auction not seen before is the latest post (the
+-- fewest made a cancel and post again at a price others had joined since read as undercut).
 POSTED_KEEP = 48 * 60 * 60 -- the longest an auction lasts
 function posted_others(key, price)
-    local fewest
+    local newest
     for _, posted in ipairs(aux.character_data.auction_posted or empty) do
-        if posted.key == key and posted.price == price and time() - posted.at <= POSTED_KEEP then
-            fewest = min(fewest or posted.others, posted.others)
+        if posted.key == key and posted.price == price and time() - posted.at <= POSTED_KEEP
+                and (not newest or posted.at >= newest.at) then
+            newest = posted
         end
     end
-    return fewest
+    return newest and newest.others
 end
 local function match_base()
     aux.character_data.auction_match = aux.character_data.auction_match or {}
@@ -270,6 +272,12 @@ function M.check_prices(only)
             entry.units = entry.units or {}
             local units = record.commodity and (record.own and record.count or record.count + (record.own_count or 0)) or (record.auction_count or 1)
             entry.units[price] = (entry.units[price] or 0) + units
+            -- trade goods: the search says which units are others', so your list (which can lag a
+            -- cancel or a post by a moment) is not needed for them
+            if record.commodity then
+                entry.others = entry.others or {}
+                entry.others[price] = (entry.others[price] or 0) + (record.own and 0 or record.count)
+            end
             if record.own then return end
             if not entry.lowest or price < entry.lowest then
                 entry.lowest = price
@@ -299,6 +307,19 @@ function M.check_prices(only)
             end
             -- 0.9.2 build 9: others at each auction's price, against the fewest seen since it was posted
             local base, present = match_base(), {}
+            -- yours at each price, counted again now: a post or cancel made just before the check
+            -- may have reached your list only while it ran (a new auction left out made it look
+            -- like another seller's, and undercut)
+            aux.wipe(mine)
+            for _, record in ipairs(listing.records or empty) do
+                local id = record.auction_id or 0
+                if record.sale_status ~= 1 and record.item_search_key and not cancelled[id] and not cancelling[id] then
+                    local key = check_key(record)
+                    local price = ceil(record.unit_buyout_price or 0)
+                    mine[key] = mine[key] or {}
+                    mine[key][price] = (mine[key][price] or 0) + (is_commodity(record.item_search_key) and (record.count or 1) or 1)
+                end
+            end
             for _, record in ipairs(listing.records or empty) do
                 local id = record.auction_id
                 if id then present[id] = true end
@@ -306,7 +327,8 @@ function M.check_prices(only)
                 local entry = key and wanted[key] and found[key]
                 if id and entry and record.sale_status ~= 1 then
                     local price = ceil(record.unit_buyout_price or 0)
-                    local others = max(0, ((entry.units or empty)[price] or 0) - ((mine[key] or empty)[price] or 0))
+                    local others = entry.others and (entry.others[price] or 0)
+                        or max(0, ((entry.units or empty)[price] or 0) - ((mine[key] or empty)[price] or 0))
                     others_now[id] = others
                     base[id] = min(others, base[id] or posted_others(key, price) or others)
                 end
