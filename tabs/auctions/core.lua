@@ -89,6 +89,20 @@ checks = {} -- item key text -> {lowest = cheapest other seller per item, at_pri
 -- then means someone listed after you (undercut, red). Others' units for trade goods, auctions for
 -- the rest. A sale and a new listing between two checks look like no change.
 others_now = {} -- auction ID -> others at its price at the last check
+-- 0.9.2 (Marcus): what others had at the price when the Post tab posted it (tabs/post/core.lua,
+-- note_posted_price), so an auction first checked after someone matched it is undercut: 1 other at
+-- your price when posted and 2 at the first check is one listed after yours. Several posts of one
+-- item at one price: the fewest counts (more since then is taken as undercut).
+POSTED_KEEP = 48 * 60 * 60 -- the longest an auction lasts
+function posted_others(key, price)
+    local fewest
+    for _, posted in ipairs(aux.character_data.auction_posted or empty) do
+        if posted.key == key and posted.price == price and time() - posted.at <= POSTED_KEEP then
+            fewest = min(fewest or posted.others, posted.others)
+        end
+    end
+    return fewest
+end
 local function match_base()
     aux.character_data.auction_match = aux.character_data.auction_match or {}
     return aux.character_data.auction_match -- auction ID -> fewest others at its price seen since it was posted
@@ -294,9 +308,7 @@ function M.check_prices(only)
                     local price = ceil(record.unit_buyout_price or 0)
                     local others = max(0, ((entry.units or empty)[price] or 0) - ((mine[key] or empty)[price] or 0))
                     others_now[id] = others
-                    if not base[id] or others < base[id] then
-                        base[id] = others
-                    end
+                    base[id] = min(others, base[id] or posted_others(key, price) or others)
                 end
             end
             if whole then

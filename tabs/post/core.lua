@@ -458,6 +458,31 @@ function M.item_post_prices(start_price, buyout_price)
     return bid, buyout
 end
 
+-- 0.9.2 (Marcus): how many others list the item at the price it is posted at (units for trade
+-- goods, auctions for the rest), kept for the Auctions tab: more there later means someone listed
+-- after yours (tabs/auctions/core.lua, posted_others)
+local POSTED_KEEP = 48 * 60 * 60
+local function note_posted_price(item_key, price)
+    if not (price and price > 0 and listings_ready[item_key]) then
+        return
+    end
+    local others = 0
+    for _, record in pairs(buyout_records[item_key] or empty) do
+        if not record.own and ceil(record.unit_price) == price then
+            others = others + record.count
+        end
+    end
+    local posted = aux.character_data.auction_posted or {}
+    aux.character_data.auction_posted = posted
+    local now = time()
+    for i = #posted, 1, -1 do
+        if now - posted[i].at > POSTED_KEEP then
+            tremove(posted, i)
+        end
+    end
+    tinsert(posted, {key = item_key, price = price, others = others, at = now})
+end
+
 -- Forever: commodities are posted as one listing of (stack size x stack count) units at a unit price;
 -- other items are posted as one auction per item.
 function post_auction()
@@ -531,6 +556,7 @@ function post_auction()
         updated_at = GetTime(),
     }
     set_post_state(current_post)
+    note_posted_price(item_key, post.commodity and post.unit_price or post.buyout)
     local needs_confirm
     if post.commodity then
         needs_confirm = C_AuctionHouse.PostCommodity(post.location, post.duration, post.quantity, post.unit_price)
