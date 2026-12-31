@@ -221,7 +221,7 @@ local function read_mail(index)
     if not (name and bid and bid > 0) or (invoice_type ~= 'buyer' and invoice_type ~= 'seller') then
         return
     end
-    local days_left = select(7, GetInboxHeaderInfo(index))
+    local _, _, _, subject, _, _, days_left = GetInboxHeaderInfo(index)
     if not days_left then
         return
     end
@@ -237,7 +237,11 @@ local function read_mail(index)
         end
     end
     tinsert(session.mails, {signature = signature, arrival = arrival})
-    local units = type(count) == 'number' and count > 0 and count or 1
+    -- 0.9.2 (Marcus): how many the amount was for. Without the invoice's count (Forever may not give
+    -- it) a sale of several was one unit bringing the whole amount, and its profit was counted
+    -- against the cost of one; the subject ends in the count then ("Auction successful: Name (5)")
+    local units = type(count) == 'number' and count > 0 and count
+        or tonumber(type(subject) == 'string' and strmatch(subject, '%((%d+)%)%s*$') or nil) or 1
     if invoice_type == 'buyer' then
         if not seen_live(session, 'buy', name, bid) then
             local key = key_of_name(name)
