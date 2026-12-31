@@ -4,6 +4,7 @@ local gui = require 'aux.gui'
 local scan = require 'aux.core.scan'
 local search = require 'aux.tabs.search'
 local info = require 'aux.util.info'
+local buy_bar = require 'aux.gui.buy_bar'
 
 function event.AUX_LOADED()
 	for _, v in ipairs(tab_info) do
@@ -289,6 +290,15 @@ do
         -- scan keeps it gray. A search or a Sniper round under way is stopped by it (the Sniper then
         -- waits for the Full scan, build 1); the button was gray whenever any scan ran.
         local now_ready = seconds_until_scan() == 0 and not scan.is_full_scan()
+        -- 0.9.2 (Marcus): Auto Full scan also runs again each time the cooldown is over while the
+        -- auction house is open. It waits for your own searches and Post (a Sniper round or Live
+        -- refresh is stopped by it, as by the button), a purchase, and a gear auction on the buy
+        -- bar (its Buy needs the item to be the last one searched).
+        if now_ready and account_data.auto_full_scan and scan.priority() <= scan.PRIORITY_WATCH
+                and not bid_in_progress() and not buy_bar.busy() and not buy_bar.showing_item() then
+            start_full_scan('repeat')
+            now_ready = false
+        end
         if now_ready == ready then return end
         ready = now_ready
         if ready then
@@ -316,7 +326,8 @@ do
     M.full_scan_button = btn
     -- early: /aux fullscan early, a test of whether the server allows one before the 15 minutes
     function M.start_full_scan(auto, early)
-        if scan.is_full_scan() or (auto and scan.is_scanning()) then
+        -- repeat: started again while the auction house is open, over a Sniper round or Live refresh
+        if scan.is_full_scan() or (auto and auto ~= 'repeat' and scan.is_scanning()) then
             return
         end
         local seconds = seconds_until_scan()
@@ -332,7 +343,7 @@ do
         local count, shown_percent = 0
         scan.start{
             type = 'list',
-            priority = auto and scan.PRIORITY_BACKGROUND or scan.PRIORITY_USER,
+            priority = auto and auto ~= 'repeat' and scan.PRIORITY_BACKGROUND or scan.PRIORITY_USER,
             queries = {{blizzard_query = {}}},
             get_all = true,
             early = early and seconds > 0 or nil,
@@ -626,8 +637,8 @@ do
 
         -- 0.9: General (FB-032 Auto Full scan, FB-061 Professions cost line)
         section(posting, 0, -184, 'GENERAL')
-        local auto_scan_row = row(posting, 0, -200, 36, 'Auto Full scan', 'When auction house opens',
-            {'Starts a Full scan automatically when you open the auction house, if the 15-minute cooldown is over. Starting your own search or Post scan takes priority.', '/aux auto scan'})
+        local auto_scan_row = row(posting, 0, -200, 36, 'Auto Full scan', 'While the auction house is open',
+            {'Starts a Full scan automatically when you open the auction house, and again each time the 15-minute cooldown is over while it stays open. Your own searches, Post and purchases go first; a Sniper round pauses for it.', '/aux auto scan'})
         local auto_scan_switch = gui.switch(auto_scan_row)
         auto_scan_switch:SetPoint('RIGHT', 0, 0)
         auto_scan_switch.on_click = function()

@@ -135,6 +135,11 @@ function M.is_scanning()
     return state ~= nil
 end
 
+-- the running scan's priority, 0 when none runs
+function M.priority()
+    return state and (state.priority or PRIORITY_USER) or 0
+end
+
 function M.is_throttled()
     return state ~= nil and state.result ~= nil and state.result.throttled == true
 end

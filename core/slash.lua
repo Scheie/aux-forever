@@ -240,7 +240,7 @@ function SlashCmdList.AUX(command)
         else
             aux.set_auto_full_scan(not aux.account_data.auto_full_scan)
         end
-        aux.print('auto scan ' .. status(aux.account_data.auto_full_scan) .. (aux.account_data.auto_full_scan and ': starts a Full scan when the auction house opens (if ready)' or ''))
+        aux.print('auto scan ' .. status(aux.account_data.auto_full_scan) .. (aux.account_data.auto_full_scan and ': starts a Full scan when the auction house opens, and again each time the cooldown is over while it is open' or ''))
     elseif arguments[1] == 'crafting' and arguments[2] == 'cost' then
         -- 0.9 (FB-061, LLanwrst): show or hide the Professions Materials / profit line
         local word = strlower(arguments[3] or '')

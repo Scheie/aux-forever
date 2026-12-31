@@ -715,6 +715,11 @@ function M.busy()
     return state ~= IDLE
 end
 
+-- 0.9.2: whether a gear auction is on the bar (its Buy needs it to be the item last searched)
+function M.showing_item()
+    return mode == ITEM and current ~= nil
+end
+
 -- buys the selected auction at the price on the button; the tab says when it went through
 local function buy_item()
     local name, price = current.name, current.record.buyout_price
