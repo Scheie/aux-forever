@@ -1421,20 +1421,52 @@ function open_candidates(pending, early, round_reads, validator, round_scope_id)
     checking = {done = 0, total = #batch, found = 0}
     local t_open, requests_before = GetTime(), scan.requests_sent()
     local opened = 0
-    for _, candidate in ipairs(batch) do
+    open_batch = batch
+    local i = 1
+    while batch[i] do
         if scan.is_throttled() then
             break
         end
+        open_index = i
+        -- 0.9.2 (Marcus): a checking row selected meanwhile is read next
+        local quick = quick_record
+        if quick and (quick ~= checked or not quick.deal_checking) then
+            quick.deal_quick, quick_record, quick = nil, nil, nil
+        end
+        if quick then
+            for j = i + 1, #batch do
+                if scan.item_key_string(batch[j].result.itemKey) == quick.deal_key then
+                    tinsert(batch, i, tremove(batch, j))
+                    break
+                end
+            end
+        end
+        local candidate = batch[i]
         local result = candidate.result
         local key = scan.item_key_string(result.itemKey)
+        if quick and key == quick.deal_key then
+            quick_record = nil
+            checking.done = checking.done + 1
+            open_batch = nil
+            read_quick(quick, scan.read_item(result.itemKey))
+            -- its buy is taken from this read, so nothing else is read while it is on the buy bar:
+            -- the round stops (update, holding)
+            while checked == quick and holding() do
+                aux.coro_wait()
+            end
+            open_batch = batch
         -- selected while the round opened the ones before it
-        if key ~= selected_live_key() then
+        elseif key ~= selected_live_key() then
             check_item(result.itemKey, key, result.minPrice, other_versions(result, candidate.price_key), round_reads, validator, round_scope_id)
             drop_checking(key)
             opened = opened + 1
+            checking.done = checking.done + 1
+        else
+            checking.done = checking.done + 1
         end
-        checking.done = checking.done + 1
+        i = i + 1
     end
+    open_batch = nil
     round_split.opened = round_split.opened + opened
     round_split.open_seconds = round_split.open_seconds + GetTime() - t_open
     round_split.open_requests = round_split.open_requests + scan.requests_sent() - requests_before
@@ -1565,6 +1597,7 @@ function start_round()
         on_complete = function(result)
             active = false
             checking = nil
+            round_ended()
             -- 0.8.2.1 (outside review, R-01 and R-02): only a round that got the whole item list says
             -- what is gone. A round the auction house did not answer has seen nothing, and marked
             -- every deal gone; they stayed gone, since an item is opened again only when its price
@@ -1610,6 +1643,7 @@ function start_round()
         on_abort = function()
             active = false
             checking = nil
+            round_ended()
             drop_checking()
             next_round_at = running and GetTime() + ROUND_PAUSE or nil
         end,
@@ -1902,6 +1936,15 @@ function M.update()
         update_controls()
     end
     update_selection()
+    if quick_retry and not active then
+        local quick = quick_retry
+        quick_retry = nil
+        if checked == quick and quick.deal_checking then
+            show_deal(quick)
+        else
+            quick.deal_quick = nil
+        end
+    end
     -- deals found during a round show up at once, at most twice a second. 0.9.2 build 8 (Marcus):
     -- while the mouse is on the table, the rows there keep their places and new ones go in below
     -- (hover_pin); they used to wait until the mouse left
@@ -2016,12 +2059,81 @@ function quick_checked(record)
     end
 end
 
+-- the auction a deal is bought from, from a fresh read (fresh: others' auctions): the same one, or
+-- another at the shown price or lower (never more than shown), but not one another row of the item
+-- shows (0.9.2 build 7, copies)
+local function pick_auction(record, fresh)
+    local taken = {}
+    for _, deal in ipairs(deals) do
+        if deal ~= record and deal.deal_key == record.deal_key and not deal.deal_gone and deal.auction_id then
+            taken[deal.auction_id] = true
+        end
+    end
+    local found
+    for _, auction in ipairs(fresh) do
+        if record.auction_id and auction.auction_id == record.auction_id then
+            return auction
+        elseif not taken[auction.auction_id] and ceil(auction.unit_buyout_price) <= ceil(record.unit_buyout_price)
+                and (not found or auction.unit_buyout_price < found.unit_buyout_price) then
+            found = auction
+        end
+    end
+    return found
+end
+
+-- the deal takes on the auction found, prices included
+local function take_auction(record, found)
+    if found.auction_id ~= record.auction_id then
+        for _, field in ipairs(PRICE_FIELDS) do
+            record[field] = found[field]
+        end
+        info.signatures(record)
+        -- the profit and the percent shown belong to the new price
+        local reason, profit, pct = judge_record(record)
+        if reason then
+            record.deal_reason, record.deal_profit, record.deal_percent = reason, profit, pct
+        end
+        deals_changed = true
+    end
+end
+
+-- 0.9.2 (Marcus): a checking row selected during a round, read by the round (records: the item's
+-- auctions, nil when the read failed)
+function read_quick(record, records)
+    if checked ~= record then
+        record.deal_quick = nil
+        return
+    end
+    if not records then
+        record.deal_quick = nil
+        buy_bar.show_note(record.name, 'The auction house did not answer in time. Click the row to try again.', aux.color.red)
+        return
+    end
+    local fresh = {}
+    for _, auction in ipairs(records) do
+        if not auction.own and auction.buyout_price > 0 then
+            tinsert(fresh, auction)
+        end
+    end
+    local found = pick_auction(record, fresh)
+    if found then
+        take_auction(record, found)
+        quick_checked(record)
+        show_item_bar(record)
+    else
+        record.deal_checking, record.deal_quick, record.deal_not_deal = nil, nil, true
+        set_gone(record)
+        buy_bar.show_note(record.name, 'Not a deal once its auctions were read', aux.color.red)
+    end
+end
+
 local function refresh_deal(record)
     local item_key = record.deal_item_key or record.item_search_key
     -- review H-008, finding 6: gear only when nothing else was searched since (see scan.last_read_is)
     local fresh = record.deal_read_at and GetTime() - record.deal_read_at <= FRESH_SECONDS
         and (record.commodity or scan.last_read_is(item_key))
-    if not item_key or fresh then
+    -- 0.9.2 (Marcus): nor a trade good listed unchecked: the buy bar's price request is its check
+    if not item_key or fresh or record.commodity and record.deal_unchecked then
         if record.commodity then show_commodity_bar(record) else show_item_bar(record) end
         return
     end
@@ -2093,40 +2205,13 @@ local function refresh_deal(record)
                     end
                 end
             else
-                -- the same auction, or another one at the shown price or lower (never more than shown),
-                -- but not one another row of the item shows (0.9.2 build 7, copies)
-                local taken = {}
-                for _, deal in ipairs(deals) do
-                    if deal ~= record and deal.deal_key == record.deal_key and not deal.deal_gone and deal.auction_id then
-                        taken[deal.auction_id] = true
-                    end
-                end
-                local found
-                for _, auction in ipairs(fresh) do
-                    if auction.auction_id == record.auction_id then
-                        found = auction
-                        break
-                    elseif not found and not taken[auction.auction_id] and ceil(auction.unit_buyout_price) <= ceil(record.unit_buyout_price) then
-                        found = auction
-                    end
-                end
+                local found = pick_auction(record, fresh)
                 if found then
                     -- 0.8.2.1 (outside review, R-14): the deal takes on the auction found, prices
                     -- included. Only its auction ID was taken, so when the one found was cheaper,
                     -- Buy sent the old, higher buyout with the new ID: more than that auction asks.
                     -- The button now shows and sends exactly what the auction found costs.
-                    if found.auction_id ~= record.auction_id then
-                        for _, field in ipairs(PRICE_FIELDS) do
-                            record[field] = found[field]
-                        end
-                        info.signatures(record)
-                        -- the profit and the percent shown belong to the new price
-                        local reason, profit, pct = judge_record(record)
-                        if reason then
-                            record.deal_reason, record.deal_profit, record.deal_percent = reason, profit, pct
-                        end
-                        deals_changed = true
-                    end
+                    take_auction(record, found)
                     quick_checked(record)
                     if checked == record then
                         show_item_bar(record)
@@ -2163,13 +2248,51 @@ end
 
 local keep_bought_message
 
+quick_record = nil -- a checking row selected during a round, read next by it (open_candidates)
+open_batch, open_index = nil, nil -- the round's possible deals being opened, and which one now
+
+quick_retry = nil -- a checking row the round ended before reading: read on its own (update)
+
+-- a round's end: a checking row it was to read next is read on its own, once the round is over
+function round_ended()
+    open_batch, open_index = nil, nil
+    local quick = quick_record
+    quick_record = nil
+    if quick and checked == quick and quick.deal_checking then
+        quick_retry = quick
+    elseif quick then
+        quick.deal_quick = nil
+    end
+end
+
+-- whether the round has yet to open the item
+function batch_has(key)
+    for j = (open_index or 1) + 1, #(open_batch or empty) do
+        if scan.item_key_string(open_batch[j].result.itemKey) == key then
+            return true
+        end
+    end
+end
+
 function show_deal(record)
     if record.deal_checking then
-        -- 0.9.2 (Marcus): a possible deal can be bought before the round gets to it: it is read now
-        -- (the round's end leaves it be meanwhile), and its cheapest auction goes on the buy bar
-        record.deal_quick = true
+        -- 0.9.2 (Marcus): a possible deal can be bought before the round gets to it. A trade good is
+        -- bought by item and quantity (the buy bar asks the server for the exact price first), so
+        -- its bar shows at once, unread. Gear needs its auction: the round reads it next when it is
+        -- still to come in the round's batch, else it is read now (the round's end leaves it be).
         record.commodity = record.is_commodity
-        refresh_deal(record)
+        if record.commodity then
+            record.deal_checking, record.deal_unchecked = nil, true
+            deals_changed = true
+            show_commodity_bar(record)
+        elseif active and open_batch and batch_has(record.deal_key) then
+            record.deal_quick = true
+            quick_record = record
+            buy_bar.show_note(record.name, 'Reading its auctions next...')
+        else
+            record.deal_quick = true
+            refresh_deal(record)
+        end
     elseif record.deal_gone then
         buy_bar.show_note(record.name, record.deal_not_deal and 'Not a deal once its auctions were read' or record.deal_bought and 'Bought' or record.deal_bid_placed and 'Bid placed: the Bids tab shows whether you win'
             or record.deal_bid and 'Gone: outbid, ended or bought out' or 'Gone: sold or relisted')
