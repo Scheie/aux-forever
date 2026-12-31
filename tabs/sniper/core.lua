@@ -543,7 +543,7 @@ end
 -- and reset) can still be looked at
 function drop_checking(key)
     for _, deal in ipairs(deals) do
-        if deal.deal_checking and (not key or deal.deal_key == key) then
+        if deal.deal_checking and not deal.deal_quick and (not key or deal.deal_key == key) then
             deal.deal_checking = nil
             deal.deal_not_deal = true
             deal.deal_gone = true
@@ -2002,6 +2002,20 @@ PRICE_FIELDS = {'auction_id', 'auction_count', 'buyout_price', 'unit_buyout_pric
 -- Gear: the same auction, or another one at the shown price or lower. Trade goods: the units that
 -- are still a deal, at today's counts (4 of 5 trade good buys failed with "Internal auction error"
 -- on deals found minutes earlier, Tyler, 0.4.1).
+-- 0.9.2 (Marcus): a checking row read on its own (selected before the round opened it) is a deal
+-- row from now on, with the auction read; the buy bar decides with the price it shows
+function quick_checked(record)
+    if record.deal_checking then
+        record.deal_checking, record.deal_quick = nil, nil
+        record.deal_read_at = GetTime()
+        local reason, profit, pct = judge_record(record, record.deal_market)
+        if reason then
+            record.deal_reason, record.deal_profit, record.deal_percent = reason, profit, pct
+        end
+        deals_changed = true
+    end
+end
+
 local function refresh_deal(record)
     local item_key = record.deal_item_key or record.item_search_key
     -- review H-008, finding 6: gear only when nothing else was searched since (see scan.last_read_is)
@@ -2040,6 +2054,7 @@ local function refresh_deal(record)
                 end
                 sort(tiers, function(a, b) return a.unit_buyout_price < b.unit_buyout_price end)
                 if tiers[1] then
+                    quick_checked(record)
                     record.deal_tiers = tiers
                     -- 0.9.2: an unchecked trade good (listed from the item list) is checked now
                     if record.deal_unchecked then
@@ -2112,6 +2127,7 @@ local function refresh_deal(record)
                         end
                         deals_changed = true
                     end
+                    quick_checked(record)
                     if checked == record then
                         show_item_bar(record)
                     end
@@ -2120,14 +2136,19 @@ local function refresh_deal(record)
             end
             -- 0.9: a timed-out or throttled read did not prove the deal sold; leave it clickable
             if not scan.saw_everything(result) then
+                record.deal_quick = nil
                 if checked == record then
                     buy_bar.show_note(record.name, 'The auction house did not answer in time. Click the row to try again.', aux.color.red)
                 end
                 return
             end
+            if record.deal_checking then
+                record.deal_checking, record.deal_quick, record.deal_not_deal = nil, nil, true
+            end
             set_gone(record)
             if checked == record then
-                buy_bar.show_note(record.name, record.deal_unchecked and 'Not a deal once its listings were read'
+                buy_bar.show_note(record.name, record.deal_not_deal and 'Not a deal once its auctions were read'
+                    or record.deal_unchecked and 'Not a deal once its listings were read'
                     or record.deal_bid and 'The auction ended or was bought out' or 'Sold before you could buy it', aux.color.red)
             end
         end,
@@ -2135,6 +2156,7 @@ local function refresh_deal(record)
             if refreshing == record then
                 refreshing = nil
             end
+            record.deal_quick = nil
         end,
     }
 end
@@ -2143,7 +2165,11 @@ local keep_bought_message
 
 function show_deal(record)
     if record.deal_checking then
-        buy_bar.show_note(record.name, 'Checking whether it is a deal...')
+        -- 0.9.2 (Marcus): a possible deal can be bought before the round gets to it: it is read now
+        -- (the round's end leaves it be meanwhile), and its cheapest auction goes on the buy bar
+        record.deal_quick = true
+        record.commodity = record.is_commodity
+        refresh_deal(record)
     elseif record.deal_gone then
         buy_bar.show_note(record.name, record.deal_not_deal and 'Not a deal once its auctions were read' or record.deal_bought and 'Bought' or record.deal_bid_placed and 'Bid placed: the Bids tab shows whether you win'
             or record.deal_bid and 'Gone: outbid, ended or bought out' or 'Gone: sold or relisted')
